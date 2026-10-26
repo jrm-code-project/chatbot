@@ -35,7 +35,7 @@ the absolute pathname to the newly captured JPEG file."
               :error-output nil)))))
     (pathname output)))
 
-(defun narc-peek (&optional prompt)
+(defun narc-peek-ocr (&optional prompt)
   "Peeks at the Narc screen.
 If PROMPT is nil, prints the transcribed screen text.
 If PROMPT is provided, sends the transcribed text along with your question 
@@ -48,7 +48,7 @@ directly to V for analysis."
         ;; Call your conversational REPL function here:
         (chat prompt :extra screen-text))))
 
-(defun narc-peek-raw (&key (prompt "What is on the screen right now?"))
+(defun narc-peek (&key (prompt "What is on the screen right now?"))
   "Captures a raw JPEG of the Narc and sends it directly to V's vision model.
 If PROMPT is not specified, defaults to asking for a general screen breakdown."
   (let ((image-path (narc-capture-image-path)))
