@@ -1337,6 +1337,12 @@ Returns a new, shallow copy of CONVERSATION with the specified slot overrides ap
     ((typep target 'persona) (conversation-chatbot (persona-conversation target)))
     (t (error "Sampling parameter target must be a chatbot or conversation: ~S" target))))
 
+(defun current-backend-spec (target)
+  "Returns (PROTOCOL MODEL) for TARGET (chatbot, conversation, or persona),
+e.g. (:google \"gemini-flash-latest\") or (:grok \"grok-4.7\")."
+  (let ((bot (sampling-parameter-owner target)))
+    (list (chatbot-backend bot) (chatbot-model bot))))
+
 (defun normalize-chatbot-temperature (temperature &key allow-nil-p)
   "Returns TEMPERATURE normalized for chatbot storage."
   (when (null temperature)
@@ -1382,6 +1388,19 @@ Returns a new, shallow copy of CONVERSATION with the specified slot overrides ap
       (setf (chatbot-top-p owner)
             (normalize-chatbot-top-p top-p :allow-nil-p t)))
     (sampling-parameters owner)))
+
+(defun swap-backend! (target protocol model)
+  "Retargets TARGET (chatbot, conversation, or persona) to PROTOCOL (e.g. :google, :grok)
+and MODEL. Only the backend and model are changed; no other state is reset.
+Returns the new (PROTOCOL MODEL) spec."
+  (unless (keywordp protocol)
+    (error "Protocol must be a keyword: ~S" protocol))
+  (unless (and (stringp model) (plusp (length model)))
+    (error "Model must be a non-empty string: ~S" model))
+  (let ((owner (sampling-parameter-owner target)))
+    (setf (chatbot-backend owner) protocol)
+    (setf (chatbot-model owner) model)
+    (current-backend-spec owner)))
 
 (defun reset-sampling-parameters (target)
   "Clears TARGET's chatbot sampling defaults and returns the current plist."
