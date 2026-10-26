@@ -70,10 +70,38 @@
               (cons "parts" (coerce (nreverse parts) 'vector)))
         nil)))
 
+(defun openai-tool-calls->text (tool-calls)
+  "Renders OpenAI-style assistant TOOL-CALLS as plain text for providers lacking that shape."
+  (format nil "~{~A~^~%~}"
+          (map 'list
+               (lambda (tool-call)
+                 (let ((function (cdr (assoc "function" tool-call :test #'string=))))
+                   (format nil "[Called tool ~A with arguments ~A]"
+                           (cdr (assoc "name" function :test #'string=))
+                           (cdr (assoc "arguments" function :test #'string=)))))
+               tool-calls)))
+
+(defun history-message-text (message)
+  "Returns plain text for a stored MESSAGE that has no Google-style parts, including
+OpenAI-style tool call and tool result messages carried over from another backend."
+  (let ((role (cdr (assoc "role" message :test #'string=)))
+        (content (cdr (assoc "content" message :test #'string=)))
+        (tool-calls (cdr (assoc "tool_calls" message :test #'string=)))
+        (name (cdr (assoc "name" message :test #'string=))))
+    (cond
+      (tool-calls
+       (let ((calls-text (openai-tool-calls->text tool-calls)))
+         (if (stringp content)
+             (format nil "~A~%~A" content calls-text)
+             calls-text)))
+      ((equal role "tool")
+       (format nil "[Result of tool ~A: ~A]" (or name "unknown") (or content "")))
+      ((stringp content) content)
+      (t ""))))
+
 (defun history-message->generate-content-message (message)
   "Converts one stored provider-neutral MESSAGE into a generateContent message."
   (let ((role (cdr (assoc "role" message :test #'string=)))
-        (content (cdr (assoc "content" message :test #'string=)))
         (parts (cdr (assoc "parts" message :test #'string=))))
     (cond
       (parts
@@ -81,7 +109,7 @@
              (cons "parts" (sanitize-generate-content-parts parts))))
       (t
        (list (cons "role" (generate-content-role-for-message role))
-             (cons "parts" (vector (list (cons "text" content)))))))))
+             (cons "parts" (vector (list (cons "text" (history-message-text message))))))))))
 
 (defun generate-content-cacheable-prefix-contents (chatbot persona-memory persona-diary-entries)
   "Returns the reusable generateContent prefix contents implied by CHATBOT preload."
