@@ -152,6 +152,78 @@
     (:input-schema . ((:type . "object")
                       (:properties . nil)))))
 
+(defun builtin-narc-type-tool ()
+  "Returns the built-in narcType tool definition."
+  '((:name . "narcType")
+    (:description . "Types text on the Narc machine's keyboard through the V-Bridge. Newlines press Enter. Printable ASCII only. Each call requires user approval.")
+    (:input-schema . ((:type . "object")
+                      (:properties . (("text" . ((:type . "string")
+                                                 (:description . "The text to type, e.g. \"git status\" or \"ls -la\".")))
+                                      ("pressEnter" . ((:type . "boolean")
+                                                       (:description . "Press Enter after the text (default true).")))
+                                      ("delayMs" . ((:type . "integer")
+                                                    (:description . "Delay in milliseconds after each acknowledged typing command (one character, or up to 24 with paced bridge firmware; 0-1000, default 50); raise it if the target drops keystrokes.")))))
+                      (:required . ("text"))))))
+
+(defun builtin-narc-chord-tool ()
+  "Returns the built-in narcChord tool definition."
+  '((:name . "narcChord")
+    (:description . "Presses a keyboard shortcut or special key on the Narc machine without typing characters, e.g. \"ctrl+c\", \"alt+tab\", \"gui+r\", \"ctrl+shift+p\", \"escape\", \"f5\". Modifiers: ctrl, shift, alt, gui/win (r-prefixed for right side). Keys: a-z, 0-9, f1-f12, return, escape, tab, backspace, space, delete, home, end, pageup, pagedown, arrows (up/down/left/right), punctuation names.")
+    (:input-schema . ((:type . "object")
+                      (:properties . (("chord" . ((:type . "string")
+                                                  (:description . "Keys joined by +, e.g. \"ctrl+alt+delete\".")))))
+                      (:required . ("chord"))))))
+
+(defun builtin-narc-key-state-tool (name description)
+  `((:name . ,name)
+    (:description . ,description)
+    (:input-schema . ((:type . "object")
+                      (:properties . (("key" . ((:type . "string")
+                                                (:description . "Key name such as \"shift\", \"ctrl\", \"alt\", \"gui\", \"down_arrow\", \"pagedown\", \"a\", \"f5\", or a numeric USB HID keycode.")))))
+                      (:required . ("key"))))))
+
+(defun builtin-narc-press-tool ()
+  "Returns the built-in narcPress tool definition."
+  (builtin-narc-key-state-tool
+   "narcPress"
+   "Presses and HOLDS a key on the Narc machine until narcRelease is called, for modifiers held across other actions, scrolling with a held arrow/PageDown, or timing-sensitive input. Always release held keys afterwards."))
+
+(defun builtin-narc-release-tool ()
+  "Returns the built-in narcRelease tool definition."
+  (builtin-narc-key-state-tool
+   "narcRelease"
+   "Releases a key previously held with narcPress on the Narc machine."))
+
+(defun builtin-narc-release-all-tool ()
+  "Returns the built-in narcReleaseAll tool definition."
+  '((:name . "narcReleaseAll")
+    (:description . "Releases every key currently held down on the Narc machine. Use to recover from stuck keys.")
+    (:input-schema . ((:type . "object") (:properties . ())))))
+
+(defun builtin-narc-raw-hid-tool ()
+  "Returns the built-in narcRawHid tool definition."
+  '((:name . "narcRawHid")
+    (:description . "Last-resort tool: sends one exact 8-byte USB HID keyboard report (modifiers, reserved, key1..key6) to the Narc machine with no abstraction, e.g. \"00 00 04 00 00 00 00 00\" holds 'a'. Use for BIOS prompts, recovery screens or non-standard keycodes. A non-zero report keeps keys held until you send an all-zero report (\"00 00 00 00 00 00 00 00\").")
+    (:input-schema . ((:type . "object")
+                      (:properties . (("report" . ((:type . "string")
+                                                   (:description . "Eight hex bytes, e.g. \"00 00 04 00 00 00 00 00\" (an array of 8 integers 0-255 is also accepted).")))))
+                      (:required . ("report"))))))
+
+(defun builtin-narc-click-tool ()
+  "Returns the built-in narcClick tool definition."
+  '((:name . "narcClick")
+    (:description . "Moves the Narc machine's mouse pointer to a pixel in the 1920x1080 narcPeek image and clicks there. Horizontal coordinates are mapped from the captured screen area; the image's side bars map to the nearest screen edge. Use narcPeek first to find coordinates. Button \"none\" only moves the pointer.")
+    (:input-schema . ((:type . "object")
+                      (:properties . (("x" . ((:type . "integer")
+                                              (:description . "Horizontal pixel in the 1920x1080 narcPeek image, 0-1919.")))
+                                      ("y" . ((:type . "integer")
+                                              (:description . "Vertical pixel, 0-1079.")))
+                                      ("button" . ((:type . "string")
+                                                   (:description . "Mouse button to click: \"left\" (default), \"right\", \"middle\" or \"none\".")))
+                                      ("clicks" . ((:type . "integer")
+                                                   (:description . "Number of clicks, 1-3 (default 1); 2 double-clicks.")))))
+                      (:required . ("x" "y"))))))
+
 (defun builtin-query-memory-tool ()
   "Returns the built-in queryMemory tool definition."
   '((:name . "queryMemory")
@@ -498,6 +570,14 @@
         (when (narc-available-p)
           (push (cons :built-in (builtin-narc-peek-tool)) tools))
         (push (cons :built-in (builtin-boss-peek-tool)) tools)
+        (when (and (chatbot-enable-narc-type-p bot) (narc-type-available?))
+          (push (cons :built-in (builtin-narc-type-tool)) tools)
+          (push (cons :built-in (builtin-narc-chord-tool)) tools)
+          (push (cons :built-in (builtin-narc-press-tool)) tools)
+          (push (cons :built-in (builtin-narc-release-tool)) tools)
+          (push (cons :built-in (builtin-narc-release-all-tool)) tools)
+          (push (cons :built-in (builtin-narc-raw-hid-tool)) tools)
+          (push (cons :built-in (builtin-narc-click-tool)) tools))
         (when (chatbot-enable-eval-p bot)
           (push (cons :built-in (builtin-eval-tool)) tools))
         (when (chatbot-enable-shell-p bot)

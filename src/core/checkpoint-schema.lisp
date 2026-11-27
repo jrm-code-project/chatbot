@@ -216,6 +216,7 @@ backfilling any legacy messages that predate turn tagging."
           :include-elapsed-time-p (chatbot-include-elapsed-time-p bot)
           :enable-eval-p (chatbot-enable-eval-p bot)
           :enable-shell-p (chatbot-enable-shell-p bot)
+          :enable-narc-type-p (chatbot-enable-narc-type-p bot)
           :enable-git-tools-p (chatbot-enable-git-tools-p bot)
           :filesystem-tools-p (chatbot-filesystem-tools-p bot)
           :filesystem-root-directory
@@ -285,6 +286,7 @@ backfilling any legacy messages that predate turn tagging."
           :include-elapsed-time-p (get-string-plist-value state "includeElapsedTimeP")
           :enable-eval-p (get-string-plist-value state "enableEvalP")
           :enable-shell-p (get-string-plist-value state "enableShellP")
+          :enable-narc-type-p (get-string-plist-value state "enableNarcTypeP")
           :enable-git-tools-p (get-string-plist-value state "enableGitToolsP")
           :filesystem-tools-p (get-string-plist-value state "filesystemToolsP")
           :filesystem-root-directory

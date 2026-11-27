@@ -244,6 +244,169 @@
              :tool-name tool-name
              :reason (format nil "Boss peek failed: ~A" condition)))))
 
+(defparameter *narc-type-function* 'narc-type!
+  "Function called with the V-Bridge command list and :DELAY-MS to type on the Narc.")
+
+(defun execute-narc-type-tool (bot arguments tool-name)
+  "Runs the built-in narcType tool after approval, typing text on the Narc keyboard."
+  (unless (chatbot-enable-narc-type-p bot)
+    (error 'mcp-tool-execution-error
+           :tool-name tool-name
+           :reason "narcType tool is not enabled."))
+  (unless (narc-type-available?)
+    (error 'mcp-tool-execution-error
+           :tool-name tool-name
+           :reason "The V-Bridge BLE sender script is not available."))
+  (let* ((text (normalize-builtin-tool-string-argument
+                (or (mcp-val "text" arguments) (mcp-val :text arguments))
+                "text"
+                tool-name))
+         (press-enter (multiple-value-bind (foundp value)
+                          (builtin-tool-argument arguments "pressEnter" :press-enter)
+                        (or (not foundp)
+                            (normalize-builtin-tool-boolean-argument foundp value "pressEnter" tool-name))))
+         (delay-ms (multiple-value-bind (foundp value)
+                       (builtin-tool-argument arguments "delayMs" :delay-ms)
+                     (let ((delay (if foundp
+                                      (normalize-builtin-tool-integer-argument value "delayMs" tool-name)
+                                      50)))
+                       (unless (<= 0 delay 1000)
+                         (error 'mcp-tool-execution-error
+                                :tool-name tool-name
+                                :reason "delayMs must be between 0 and 1000."))
+                       delay)))
+         (commands (handler-case (narc-type-commands text :press-enter press-enter)
+                     (error (e)
+                       (error 'mcp-tool-execution-error
+                              :tool-name tool-name
+                              :reason (princ-to-string e))))))
+    (let ((approval (funcall *narc-type-approval-function* bot text tool-name)))
+      (unless (and approval (not (stringp approval)))
+        (error 'mcp-tool-execution-error
+               :tool-name tool-name
+               :reason (tool-approval-denied-reason
+                        approval
+                        "Typing on the Narc denied by user."))))
+    (handler-case
+        (progn (funcall *narc-type-function* commands :delay-ms delay-ms)
+               (format nil "Typed ~D characters on the Narc~:[~; and pressed Enter~]."
+                       (length (remove #\Newline text))
+                       (narc-pressed-enter? commands)))
+      (error (e)
+        (error 'mcp-tool-execution-error
+               :tool-name tool-name
+               :reason (format nil "narcType failed: ~A" e))))))
+
+(defun execute-narc-chord-tool (bot arguments tool-name)
+  "Runs the built-in narcChord tool, pressing a key chord on the Narc keyboard."
+  (unless (chatbot-enable-narc-type-p bot)
+    (error 'mcp-tool-execution-error
+           :tool-name tool-name
+           :reason "narcChord tool is not enabled."))
+  (unless (narc-type-available?)
+    (error 'mcp-tool-execution-error
+           :tool-name tool-name
+           :reason "The V-Bridge BLE sender script is not available."))
+  (multiple-value-bind (foundp chord) (builtin-tool-argument arguments "chord" :chord)
+    (unless foundp
+      (error 'mcp-tool-execution-error :tool-name tool-name :reason "chord is required."))
+    (let ((commands (handler-case (narc-chord-wire-commands chord)
+                      (error (e)
+                        (error 'mcp-tool-execution-error
+                               :tool-name tool-name :reason (princ-to-string e))))))
+      (handler-case
+          (progn (funcall *narc-type-function* commands :delay-ms 50)
+                 (format nil "Pressed chord ~A (~{~A~^ ~}) on the Narc." chord commands))
+        (error (e)
+          (error 'mcp-tool-execution-error
+                 :tool-name tool-name
+                 :reason (format nil "narcChord failed: ~A" e)))))))
+
+(defun send-narc-key-state-command (bot tool-name command-function arguments keyed-p
+                                    &optional (argument-name "key"))
+  "Sends the command built by COMMAND-FUNCTION   (called with the key argument when KEYED-P, else with no
+  arguments) to the Narc. Returns the sent command."
+  (unless (chatbot-enable-narc-type-p bot)
+    (error 'mcp-tool-execution-error
+           :tool-name tool-name
+           :reason (format nil "~A tool is not enabled." tool-name)))
+  (unless (narc-type-available?)
+    (error 'mcp-tool-execution-error
+           :tool-name tool-name
+           :reason "The V-Bridge BLE sender script is not available."))
+  (let ((command
+          (handler-case
+              (if keyed-p
+                  (multiple-value-bind (foundp key)
+                      (builtin-tool-argument arguments argument-name (intern (string-upcase argument-name) :keyword))
+                    (unless foundp
+                      (error "~A is required." argument-name))
+                    (funcall command-function key))
+                  (funcall command-function))
+            (error (e)
+              (error 'mcp-tool-execution-error
+                     :tool-name tool-name :reason (princ-to-string e))))))
+    (handler-case (funcall *narc-type-function* (list command) :delay-ms 50)
+      (error (e)
+        (error 'mcp-tool-execution-error
+               :tool-name tool-name
+               :reason (format nil "~A failed: ~A" tool-name e))))
+    command))
+
+(defun execute-narc-press-tool (bot arguments tool-name)
+  (format nil "Holding key (~A). Remember to release it with narcRelease."
+          (send-narc-key-state-command bot tool-name #'narc-press-wire-command! arguments t)))
+
+(defun execute-narc-release-tool (bot arguments tool-name)
+  (format nil "Released key (~A)."
+          (send-narc-key-state-command bot tool-name #'narc-release-wire-command! arguments t)))
+
+(defun execute-narc-release-all-tool (bot arguments tool-name)
+  (declare (ignore arguments))
+  (format nil "Released all keys (~A)."
+          (send-narc-key-state-command bot tool-name #'narc-release-all-wire-command! nil nil)))
+
+(defun execute-narc-raw-hid-tool (bot arguments tool-name)
+  (format nil "Sent raw HID report (~A)."
+          (send-narc-key-state-command bot tool-name #'narc-raw-hid-command arguments t "report")))
+
+(defun execute-narc-click-tool (bot arguments tool-name)
+  "Runs the built-in narcClick tool, moving the Narc's absolute pointer and clicking."
+  (unless (chatbot-enable-narc-type-p bot)
+    (error 'mcp-tool-execution-error
+           :tool-name tool-name
+           :reason "narcClick tool is not enabled."))
+  (unless (narc-type-available?)
+    (error 'mcp-tool-execution-error
+           :tool-name tool-name
+           :reason "The V-Bridge BLE sender script is not available."))
+  (flet ((integer-argument (name keyword default)
+           (multiple-value-bind (foundp value) (builtin-tool-argument arguments name keyword)
+             (cond (foundp (normalize-builtin-tool-integer-argument value name tool-name))
+                   (default)
+                   (t (error 'mcp-tool-execution-error
+                             :tool-name tool-name
+                             :reason (format nil "~A is required." name)))))))
+    (let* ((x (integer-argument "x" :x nil))
+           (y (integer-argument "y" :y nil))
+           (clicks (integer-argument "clicks" :clicks 1))
+           (button (multiple-value-bind (foundp value) (builtin-tool-argument arguments "button" :button)
+                     (if foundp value "left")))
+           (commands (handler-case (narc-click-commands x y :button button :clicks clicks)
+                       (error (e)
+                         (error 'mcp-tool-execution-error
+                                :tool-name tool-name :reason (princ-to-string e))))))
+      (handler-case
+          (progn (funcall *narc-type-function* commands :delay-ms 50)
+                 (if (rest commands)
+                     (format nil "Clicked ~A ~D time~:P at (~D, ~D) on the Narc (~{~A~^ ~})."
+                             button clicks x y commands)
+                     (format nil "Moved the Narc pointer to (~D, ~D) (~{~A~^ ~})." x y commands)))
+        (error (e)
+          (error 'mcp-tool-execution-error
+                 :tool-name tool-name
+                 :reason (format nil "narcClick failed: ~A" e)))))))
+
 (defun execute-query-memory-tool (bot arguments tool-name)
   "Runs the built-in queryMemory tool, proactively querying BOT's persona-scoped ChromaDB
 Memory collection (the same vector database consulted automatically before each prompt)

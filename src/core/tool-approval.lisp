@@ -63,6 +63,20 @@ typed something other than a plain yes/no response."
 (defparameter *shell-approval-function* #'default-shell-approval-function
   "Function used to approve running a specific shell command for the shell tool.")
 
+(defparameter *bypass-narc-type-approval-p* nil
+  "When T, bypasses interactive narcType approval and automatically returns T.")
+
+(defun default-narc-type-approval-function (bot text tool-name)
+  "Prompts the user to approve typing TEXT on the Narc for TOOL-NAME.
+Returns T when approved, NIL when denied, or a hint string when the user
+typed something other than a plain yes/no response."
+  (declare (ignore bot tool-name))
+  (or *bypass-narc-type-approval-p*
+      (read-approval-response "Type ~S on the Narc keyboard?" text)))
+
+(defparameter *narc-type-approval-function* #'default-narc-type-approval-function
+  "Function used to approve typing specific text on the Narc for the narcType tool.")
+
 (defun tool-approval-denied-reason (approval generic-reason)
   "Returns the tool-execution-error reason for a denied APPROVAL.
 When APPROVAL is a non-empty hint string, appends it to the aborted-execution

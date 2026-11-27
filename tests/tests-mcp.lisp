@@ -2897,6 +2897,238 @@ New Line 3")))
                             "shell"
                             '(("command" . "echo hello"))))))
 
+(defmacro qwerty-test (name &body body)
+  "Defines a FiveAM test that runs with the Narc keyboard layout set to QWERTY."
+  `(fiveam:test ,name
+     (let ((*narc-keyboard-layout* :qwerty)
+           (*narc-swap-caps-lock-and-control* nil))
+       ,@body)))
+
+(fiveam:test test-narc-caps-lock-control-swap
+  (let ((*narc-keyboard-layout* :qwerty)
+        (*narc-swap-caps-lock-and-control* t))
+    (fiveam:is (string= "C:CAPS_LOCK+C" (narc-chord-command "ctrl+c")))
+    (fiveam:is (equal '("C:CAPS_LOCK+C") (narc-chord-wire-commands "ctrl+c")))
+    (fiveam:is (equal '("C:LEFT_SHIFT+CAPS_LOCK+P") (narc-chord-wire-commands "shift+ctrl+p")))
+    (fiveam:is (equal '("C:LEFT_CONTROL") (narc-chord-wire-commands "capslock")))
+    (fiveam:is (equal '("C:LEFT_ALT+INSERT") (narc-chord-wire-commands "alt+insert")))
+    (fiveam:is (string= "C:LEFT_SHIFT+CAPS_LOCK+P" (narc-chord-command "ctrl+shift+p")))
+    (fiveam:is (string= "C:LEFT_CONTROL" (narc-chord-command "capslock")))
+    (fiveam:is (= 57 (parse-narc-key "ctrl")))
+    (fiveam:is (= 57 (parse-narc-key "control")))
+    (fiveam:is (= 224 (parse-narc-key "capslock")))
+    (fiveam:is (= 228 (parse-narc-key "rctrl")))
+    (fiveam:is (= 224 (parse-narc-key 224)))))
+
+(fiveam:test test-narc-dvorak-layout-translation
+  (let ((*narc-keyboard-layout* :dvorak))
+    (fiveam:is (string= "j" (narc-layout-text "h")))
+    (fiveam:is (string= "J" (narc-layout-text "H")))
+    (fiveam:is (string= "i" (narc-layout-text "c")))
+    (fiveam:is (string= "x" (narc-layout-text "q")))
+    (fiveam:is (string= "q" (narc-layout-text "'")))
+    (fiveam:is (string= "'=" (narc-layout-text "-=")))
+    (fiveam:is (string= "()" (narc-layout-text "{}")) "shifted 9 and 0 give { and }")
+    (fiveam:is (string= "-_" (narc-layout-text "/?")) "the -_ key gives / and ?")
+    (fiveam:is (string= "=+" (narc-layout-text "=+")))
+    (fiveam:is (string= "[]{}" (narc-layout-text "()[]")) "the [{ key gives ( and [; the ]} key gives ) and ]")
+    (let ((printable (coerce (loop for code from 32 to 126 collect (code-char code)) 'string)))
+      (fiveam:is (= (length printable) (length (remove-duplicates (narc-layout-text printable))))))
+    (fiveam:is (string= "Z" (narc-layout-text ":")))
+    (fiveam:is (string= "1 \\" (narc-layout-text "1 \\")))
+    (fiveam:is (string= "jdpps ,soph" (narc-layout-text "hello world")))
+    (fiveam:is (equal '("K:j" "K:d" "K:p" "K:p" "K:s" "K: " "K:," "K:s" "K:o" "K:p" "K:h")
+                      (narc-type-commands "hello world" :press-enter nil)))
+    (fiveam:is (equal '("K:j" "K:d" "K:p" "K:p" "K:s" "C:ENTER")
+                      (narc-type-commands "hello")))
+    )
+  (let ((*narc-keyboard-layout* :qwerty))
+    (fiveam:is (string= "hello" (narc-layout-text "hello")))))
+
+(fiveam:test test-narc-dvorak-keys-in-chords-and-presses
+  (let ((*narc-keyboard-layout* :dvorak)
+        (*narc-swap-caps-lock-and-control* nil))
+    (fiveam:is (string= "C:LEFT_CONTROL+I" (narc-chord-command "ctrl+c")))
+    (fiveam:is (string= "C:LEFT_CONTROL+A" (narc-chord-command "ctrl+a")))
+    (fiveam:is (string= "C:ESCAPE" (narc-chord-command "escape")))
+    (fiveam:is (string= "C:DELETE" (narc-chord-command "delete")))
+    (fiveam:is (string= "C:LEFT_CONTROL+QUOTE" (narc-chord-command "ctrl+minus")))
+    (fiveam:is (= 11 (parse-narc-key "d")))
+    (fiveam:is (= 225 (parse-narc-key "shift")))
+    (fiveam:is (= 200 (parse-narc-key 200)))
+    (fiveam:is (string= "X:0000040000000000" (narc-raw-hid-command "00 00 04 00 00 00 00 00")))))
+(qwerty-test test-narc-type-commands-splits-chunks-and-presses-enter
+  (let ((*narc-type-chunk-size* 4))
+    (fiveam:is (equal '("K:git " "K:stat" "K:us" "C:ENTER") (narc-type-commands "git status")))
+    (fiveam:is (equal '("K:ls") (narc-type-commands "ls" :press-enter nil)))
+    (fiveam:is (equal '("K:a" "C:ENTER" "K:b" "C:ENTER") (narc-type-commands (format nil "a~%b"))))
+    (fiveam:is (equal '("K:a" "C:ENTER") (narc-type-commands (format nil "a~%"))))
+    (fiveam:is (equal '("K:a" "C:ENTER" "K:b") (narc-type-commands (format nil "a~%b") :press-enter nil)))
+    (fiveam:is (equal '("K:a" "C:ENTER") (narc-type-commands (format nil "a~C~%" #\Return))))
+    (fiveam:is (null (narc-type-commands "")))
+    (fiveam:signals error (narc-type-commands (format nil "caf~C" (code-char 233))))))
+
+(qwerty-test test-narc-type-default-paces-every-character
+  (fiveam:is (equal (list "K:A" "K: " "K: " (format nil "K:~C" #\Tab) "C:ENTER" "K:b")
+                    (narc-type-commands (format nil "A  ~C~%b" #\Tab) :press-enter nil))))
+
+(defun call-narc-type-tool (bot arguments &key (approval t))
+  "Runs narcType with a recording fake sender; returns (values result recorded-calls)."
+  (let* ((calls '())
+         (*narc-ble-script* (asdf:system-relative-pathname "chatbot" "chatbot.asd"))
+         (*narc-type-approval-function* (lambda (&rest args) (declare (ignore args)) approval))
+         (*narc-type-function* (lambda (commands &key delay-ms)
+                                 (push (list commands delay-ms) calls)))
+         (result (execute-chatbot-tool bot :built-in "narcType" arguments)))
+    (values result (reverse calls))))
+
+(qwerty-test test-execute-chatbot-tool-narc-type
+  (let ((bot (make-instance 'chatbot :enable-narc-type-p t)))
+    (multiple-value-bind (result calls)
+        (call-narc-type-tool bot '(("text" . "ls")))
+      (fiveam:is (search "pressed Enter" result))
+      (fiveam:is (equal '(("K:l" "K:s" "C:ENTER") 50) (first calls))))
+    (multiple-value-bind (result calls)
+        (call-narc-type-tool bot '(("text" . "ls") ("pressEnter" . :false) ("delayMs" . 200)))
+      (declare (ignore result))
+      (fiveam:is (equal '(("K:l" "K:s") 200) (first calls))))
+    (fiveam:signals mcp-tool-execution-error
+      (call-narc-type-tool bot '(("text" . "ls") ("delayMs" . 5000))))))
+
+(fiveam:test test-execute-chatbot-tool-narc-type-disabled-or-denied
+  (fiveam:signals mcp-tool-execution-error
+    (call-narc-type-tool (make-instance 'chatbot :enable-narc-type-p nil) '(("text" . "ls"))))
+  (fiveam:signals mcp-tool-execution-error
+    (call-narc-type-tool (make-instance 'chatbot :enable-narc-type-p t)
+                         '(("text" . "ls")) :approval nil)))
+
+(qwerty-test test-narc-chord-parsing
+  (fiveam:is (string= "C:LEFT_CONTROL+C" (narc-chord-command "ctrl+c")))
+  (fiveam:is (string= "C:LEFT_CONTROL+LEFT_ALT+DELETE" (narc-chord-command "Ctrl+Alt+Delete")))
+  (fiveam:is (string= "C:LEFT_CONTROL+LEFT_ALT+DELETE" (narc-chord-command '(:ctrl :alt :delete))))
+  (fiveam:is (string= "C:LEFT_GUI+R" (narc-chord-command "gui+r")))
+  (fiveam:is (string= "C:LEFT_CONTROL+LEFT_SHIFT+P" (narc-chord-command (vector "ctrl" "shift" "p"))))
+  (fiveam:is (string= "C:ESCAPE" (narc-chord-command "escape")))
+  (fiveam:is (string= "C:LEFT_ALT+TAB" (narc-chord-command "alt+tab")))
+  (fiveam:is (string= "C:F6" (narc-chord-command "F6")))
+  (fiveam:is (string= "C:LEFT_SHIFT" (narc-chord-command "shift")))
+  (fiveam:signals error (narc-chord-command "ctrl+bogus"))
+  (fiveam:signals error (narc-chord-command ""))
+  (fiveam:signals error (narc-chord-command "ctrl+"))
+  (fiveam:signals error (narc-chord-command "a+b+c+d+e+f+g")))
+
+(qwerty-test test-execute-chatbot-tool-narc-chord
+  (let* ((calls '())
+         (*narc-ble-script* (asdf:system-relative-pathname "chatbot" "chatbot.asd"))
+         (*narc-type-function* (lambda (commands &key delay-ms)
+                                 (declare (ignore delay-ms))
+                                 (push commands calls)))
+         (bot (make-instance 'chatbot :enable-narc-type-p t)))
+    (fiveam:is (search "C:LEFT_CONTROL+C" (execute-chatbot-tool bot :built-in "narcChord" '(("chord" . "ctrl+c")))))
+    (fiveam:is (equal '(("C:LEFT_CONTROL+C")) calls))
+    (fiveam:signals mcp-tool-execution-error
+      (execute-chatbot-tool bot :built-in "narcChord" '(("chord" . "ctrl+nope"))))
+    (fiveam:signals mcp-tool-execution-error
+      (execute-chatbot-tool (make-instance 'chatbot) :built-in "narcChord" '(("chord" . "ctrl+c"))))))
+
+(qwerty-test test-narc-press-release-commands
+  (fiveam:is (= 225 (parse-narc-key "shift")))
+  (fiveam:is (= 225 (parse-narc-key :shift)))
+  (fiveam:is (= 81 (parse-narc-key "down_arrow")))
+  (fiveam:is (= 78 (parse-narc-key "PageDown")))
+  (fiveam:is (= 224 (parse-narc-key "Ctrl")))
+  (fiveam:is (= 4 (parse-narc-key "a")))
+  (fiveam:is (= 200 (parse-narc-key 200)))
+  (fiveam:is (= 200 (parse-narc-key "200")))
+  (fiveam:signals error (parse-narc-key "bogus"))
+  (fiveam:signals error (parse-narc-key 256))
+  (fiveam:signals error (parse-narc-key -1)))
+
+(qwerty-test test-execute-chatbot-tool-narc-press-release
+  (let* ((calls '())
+         (*narc-held-keycodes* '())
+         (*narc-ble-script* (asdf:system-relative-pathname "chatbot" "chatbot.asd"))
+         (*narc-type-function* (lambda (commands &key delay-ms)
+                                 (declare (ignore delay-ms))
+                                 (push commands calls)))
+         (bot (make-instance 'chatbot :enable-narc-type-p t)))
+    (execute-chatbot-tool bot :built-in "narcPress" '(("key" . "shift")))
+    (execute-chatbot-tool bot :built-in "narcPress" '(("key" . "a")))
+    (execute-chatbot-tool bot :built-in "narcRelease" '(("key" . "shift")))
+    (execute-chatbot-tool bot :built-in "narcReleaseAll" '())
+    (fiveam:is (equal '(("X:0200000000000000") ("X:0200040000000000")
+                        ("X:0000040000000000") ("X:0000000000000000"))
+                      (reverse calls)))
+    (fiveam:signals mcp-tool-execution-error
+      (execute-chatbot-tool bot :built-in "narcPress" '(("key" . "nope"))))
+    (fiveam:signals mcp-tool-execution-error
+      (execute-chatbot-tool bot :built-in "narcPress" '()))
+    (fiveam:signals mcp-tool-execution-error
+      (execute-chatbot-tool (make-instance 'chatbot) :built-in "narcReleaseAll" '()))))
+
+(fiveam:test test-narc-raw-hid-report
+  (fiveam:is (string= "X:0000040000000000" (narc-raw-hid-command "00 00 04 00 00 00 00 00")))
+  (fiveam:is (string= "X:0000040000000000" (narc-raw-hid-command "0000040000000000")))
+  (fiveam:is (string= "X:0200FF0000000000" (narc-raw-hid-command "0x02, 0x00, 0xff, 0, 0, 0, 0, 0")))
+  (fiveam:is (string= "X:0000040000000000" (narc-raw-hid-command '(0 0 4 0 0 0 0 0))))
+  (fiveam:is (string= "X:0000040000000000" (narc-raw-hid-command (vector 0 0 4 0 0 0 0 0))))
+  (fiveam:signals error (narc-raw-hid-command "00 00 04"))
+  (fiveam:signals error (narc-raw-hid-command "00 00 04 00 00 00 00 00 00"))
+  (fiveam:signals error (narc-raw-hid-command "zz 00 04 00 00 00 00 00"))
+  (fiveam:signals error (narc-raw-hid-command "000004000000000"))
+  (fiveam:signals error (narc-raw-hid-command '(0 0 256 0 0 0 0 0)))
+  (fiveam:signals error (narc-raw-hid-command 5)))
+
+(fiveam:test test-execute-chatbot-tool-narc-click
+  (let* ((calls '())
+         (*narc-ble-script* (asdf:system-relative-pathname "chatbot" "chatbot.asd"))
+         (*narc-type-function* (lambda (commands &key delay-ms)
+                                 (declare (ignore delay-ms))
+                                 (push commands calls)))
+         (bot (make-instance 'chatbot :enable-narc-type-p t)))
+    (execute-chatbot-tool bot :built-in "narcClick" '(("x" . 100) ("y" . 200)))
+    (execute-chatbot-tool bot :built-in "narcClick" '(("x" . 5) ("y" . 6) ("button" . "right") ("clicks" . 2)))
+    (execute-chatbot-tool bot :built-in "narcClick" '(("x" . 1919) ("y" . 1079) ("button" . "none")))
+    (fiveam:is (equal '(("A:4,200,0" "A:4,200,1" "A:4,200,0")
+                        ("A:0,6,0" "A:0,6,2" "A:0,6,0" "A:0,6,2" "A:0,6,0")
+                        ("A:1919,1079,0"))
+                      (reverse calls)))
+    (dolist (arguments '((("x" . 1920) ("y" . 0))
+                         (("x" . 0) ("y" . -1))
+                         (("y" . 5))
+                         (("x" . 0) ("y" . 0) ("button" . "back"))
+                         (("x" . 0) ("y" . 0) ("clicks" . 0))))
+      (fiveam:signals mcp-tool-execution-error
+        (execute-chatbot-tool bot :built-in "narcClick" arguments)))
+    (fiveam:signals mcp-tool-execution-error
+      (execute-chatbot-tool (make-instance 'chatbot) :built-in "narcClick" '(("x" . 0) ("y" . 0))))))
+
+(fiveam:test test-narc-capture-x-to-screen-x
+  (fiveam:is (= 0 (narc-capture-x-to-screen-x 0)))
+  (fiveam:is (= 0 (narc-capture-x-to-screen-x 96)))
+  (fiveam:is (= 960 (narc-capture-x-to-screen-x 960)))
+  (fiveam:is (= 1919 (narc-capture-x-to-screen-x 1823)))
+  (fiveam:is (= 1919 (narc-capture-x-to-screen-x 1919))))
+
+(fiveam:test test-execute-chatbot-tool-narc-raw-hid
+  (let* ((calls '())
+         (*narc-ble-script* (asdf:system-relative-pathname "chatbot" "chatbot.asd"))
+         (*narc-type-function* (lambda (commands &key delay-ms)
+                                 (declare (ignore delay-ms))
+                                 (push commands calls)))
+         (bot (make-instance 'chatbot :enable-narc-type-p t)))
+    (fiveam:is (search "X:0000040000000000"
+                       (execute-chatbot-tool bot :built-in "narcRawHid"
+                                             '(("report" . "00 00 04 00 00 00 00 00")))))
+    (fiveam:is (equal '(("X:0000040000000000")) calls))
+    (fiveam:signals mcp-tool-execution-error
+      (execute-chatbot-tool bot :built-in "narcRawHid" '(("report" . "00 00"))))
+    (fiveam:signals mcp-tool-execution-error
+      (execute-chatbot-tool bot :built-in "narcRawHid" '()))
+    (fiveam:signals mcp-tool-execution-error
+      (execute-chatbot-tool (make-instance 'chatbot) :built-in "narcRawHid"
+                            '(("report" . "00 00 04 00 00 00 00 00"))))))
+
 (fiveam:test test-execute-chatbot-tool-after-execution-hooks
   "Verifies that post-execution hooks are Wedding registered, triggered on successful tool execution, and can be unregistered."
   (let* ((*bypass-shell-approval-p* t)

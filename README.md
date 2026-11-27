@@ -62,15 +62,15 @@ This file contains a single Lisp property list (plist) defining the persona's se
  :enable-web-tools t)
 ```
 
+Optional `:enable-narc-type t` enables the built-in `narcType` tool, which types text on the Narc machine's keyboard through the V-Bridge (BLE Nordic UART, `K:` commands). Each call asks the user for approval; newlines press Enter (`C:ENTER`); text must be printable ASCII. It needs Python with `bleak` and uses `src/tools/narc_ble_send.py` (override via `*narc-ble-script*` / `*narc-python*`). Arguments: `text`, `pressEnter` (default true), `delayMs` (0-1000, default 50). The companion `narcChord` tool (same flag, no per-call approval) presses shortcuts and special keys from names such as `"ctrl+c"`, `"alt+tab"`, `"gui+r"` or `"escape"` (up to 6 keys), sending the firmware's native `C:NAME+NAME` command with adafruit_hid Keycode names (e.g. `C:CAPS_LOCK+A`). `narcPress` / `narcRelease` (`key`: a name like `"shift"` or `"down_arrow"`, or a numeric HID keycode) keep a held-key set and send it as a raw `X:` report each time (held keys autorepeat on the Narc until released), and `narcReleaseAll` sends the all-zero report. `narcRawHid` (`report`: eight hex bytes or an array of 8 integers) sends an exact 8-byte HID report as `X:<16 hex digits>`. `narcClick` (`x` 0-1919, `y` 0-1079, optional `button` `"left"`/`"right"`/`"middle"`/`"none"`, `clicks` 1-3) moves the absolute pointer with the firmware's `A:x,y,buttons` command and sends a press/release report pair per click; `"none"` only moves the pointer. The Narc runs a Dvorak layout, so `narcType`, `narcChord`, `narcPress` and `narcRelease` translate characters and key names to the physical QWERTY keys before sending (see `*narc-keyboard-layout*` and the mapping strings in `src/tools/narc.lisp`; set it to `:qwerty` to disable). The Narc also swaps Caps Lock and Control, so the names `ctrl`/`control` send the physical Caps Lock key and `capslock` sends left Control (set `*narc-swap-caps-lock-and-control*` to nil to disable). `narcRawHid` reports and numeric keycodes are physical and never translated.
+
+The sender requires the matching `code.py` installed on the V-Bridge. It waits for the bridge to finish each command and pauses for `delayMs` after each acknowledgement. Firmware that reports the `PACED` capability in its handshake holds each key down for 8 ms and then waits 8 ms after release; with that firmware, the sender merges adjacent typing commands into 24-character batches. With older firmware, it sends each character separately (`*narc-type-chunk-size*` is 1). An acknowledgement confirms that the bridge sent the HID reports, not that the target application received them; failed or unacknowledged commands are not retried automatically.
+
+With the Google `generateContent` backend, `narcPeek` screenshots are sent to the model as images. When a new `narcPeek` result arrives, earlier `narcPeek` images in the conversation history are replaced with the text `[narcPeek image]`, so only the latest screenshot stays in context (see `*superseded-tool-media-names*` in `src/backends/backend-google.lisp`). OpenAI-compatible backends store only a text placeholder for images. Gemini Interactions keeps tool results on the server, so earlier images there cannot be removed.
+
 ### `system-instructions.md`
 
 This file contains the plain text Markdown instructions that tell the AI who it is and how to behave.
-
-## Interacting with Personas
-
-### `new-chat-persona`
-
-Loads a persona from the `~/.Personas/` directory and creates a new conversation using its configuration.
 
 ### Generating personas
 
@@ -82,6 +82,12 @@ Loads a persona from the `~/.Personas/` directory and creates a new conversation
 ```
 
 `persona-wizard` is a guided questionnaire that builds the spec interactively: how to address you, the persona's name, a one-line concept ("a goth chick", "a stuffy British butler"), and an adult age (21–121, `indeterminate`, or a descriptive string for ancient non-humans — never a child). The concept selects an archetype whose traits become the defaults for the follow-up questions (non-human concepts skip education/class and ask where they come from), and it ends by eliciting a quirk. `(persona-wizard :generate-p t)` offers to generate the files afterwards.
+
+## Interacting with Personas
+
+### `new-chat-persona`
+
+Loads a persona from the `~/.Personas/` directory and creates a new conversation using its configuration.
 
 **Basic Usage:**
 ```commonlisp

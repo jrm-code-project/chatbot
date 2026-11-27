@@ -31,6 +31,27 @@
 (define-builtin-tool "bossPeek" (bot arguments)
   (execute-boss-peek-tool bot arguments tool-name))
 
+(define-builtin-tool "narcType" (bot arguments)
+  (execute-narc-type-tool bot arguments tool-name))
+
+(define-builtin-tool "narcChord" (bot arguments)
+  (execute-narc-chord-tool bot arguments tool-name))
+
+(define-builtin-tool "narcPress" (bot arguments)
+  (execute-narc-press-tool bot arguments tool-name))
+
+(define-builtin-tool "narcRelease" (bot arguments)
+  (execute-narc-release-tool bot arguments tool-name))
+
+(define-builtin-tool "narcReleaseAll" (bot arguments)
+  (execute-narc-release-all-tool bot arguments tool-name))
+
+(define-builtin-tool "narcRawHid" (bot arguments)
+  (execute-narc-raw-hid-tool bot arguments tool-name))
+
+(define-builtin-tool "narcClick" (bot arguments)
+  (execute-narc-click-tool bot arguments tool-name))
+
 (define-builtin-tool "queryMemory" (bot arguments)
   (execute-query-memory-tool bot arguments tool-name))
 

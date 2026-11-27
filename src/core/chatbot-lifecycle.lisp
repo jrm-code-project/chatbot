@@ -15,8 +15,7 @@
                                        system-instruction system-instruction-path system-instruction-storage-kind
                                        include-timestamp-p include-model-p include-elapsed-time-p gemini-fallback-to-google-p
                                        content-cache-policy content-cache-ttl-seconds content-cache-min-tokens
-                                       google-search-p web-tools-p code-execution-p enable-eval-p enable-shell-p enable-git-tools-p
-                                       filesystem-tools-p filesystem-root-directory filesystem-allowed-directories
+                                       google-search-p web-tools-p code-execution-p                                        enable-eval-p enable-shell-p enable-narc-type-p enable-git-tools-p                                       filesystem-tools-p filesystem-root-directory filesystem-allowed-directories
                                        filesystem-allowlist-path filesystem-read-only-p scoped-directory inbox-s3-path
                                        mcp-servers mcp-startup-status
                                        subordinates parent-name (depth nil depth-supplied-p) token-budget spent-tokens planner-p
@@ -60,6 +59,7 @@
                            :code-execution-p code-execution-p
                            :enable-eval-p enable-eval-p
                            :enable-shell-p enable-shell-p
+                           :enable-narc-type-p enable-narc-type-p
                            :enable-git-tools-p enable-git-tools-p
                            :filesystem-tools-p filesystem-tools-p
                            :filesystem-root-directory filesystem-root-directory

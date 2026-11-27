@@ -363,6 +363,11 @@
     :accessor tool-config-enable-shell-p
     :initform nil
     :documentation "Flag to enable the built-in shell tool for this chatbot.")
+   (enable-narc-type-p
+    :initarg :enable-narc-type-p
+    :accessor tool-config-enable-narc-type-p
+    :initform nil
+    :documentation "Flag to enable the built-in narcType keyboard tool for this chatbot.")
    (enable-git-tools-p
     :initarg :enable-git-tools-p
     :accessor tool-config-enable-git-tools-p
@@ -940,6 +945,9 @@ timestamp) order."
 (defmethod chatbot-enable-shell-p ((bot chatbot)) (tool-config-enable-shell-p (chatbot-tool-config bot)))
 (defmethod (setf chatbot-enable-shell-p) (val (bot chatbot)) (setf (tool-config-enable-shell-p (chatbot-tool-config bot)) val))
 
+(defmethod chatbot-enable-narc-type-p ((bot chatbot)) (tool-config-enable-narc-type-p (chatbot-tool-config bot)))
+(defmethod (setf chatbot-enable-narc-type-p) (val (bot chatbot)) (setf (tool-config-enable-narc-type-p (chatbot-tool-config bot)) val))
+
 (defmethod chatbot-enable-git-tools-p ((bot chatbot)) (tool-config-enable-git-tools-p (chatbot-tool-config bot)))
 (defmethod (setf chatbot-enable-git-tools-p) (val (bot chatbot)) (setf (tool-config-enable-git-tools-p (chatbot-tool-config bot)) val))
 
@@ -1178,6 +1186,7 @@ timestamp) order."
                   :code-execution-p (tool-config-code-execution-p old-tool)
                   :enable-eval-p (tool-config-enable-eval-p old-tool)
                   :enable-shell-p (tool-config-enable-shell-p old-tool)
+                  :enable-narc-type-p (tool-config-enable-narc-type-p old-tool)
                   :enable-git-tools-p (tool-config-enable-git-tools-p old-tool)
                   :filesystem-tools-p (tool-config-filesystem-tools-p old-tool)
                   :filesystem-root-directory (tool-config-filesystem-root-directory old-tool)
