@@ -60,7 +60,7 @@
      (:mime-type "text/css" :extensions ("css"))
      (:mime-type "application/javascript" :extensions ("js" "mjs" "jsx") :textual-p t)
      (:mime-type "application/typescript" :extensions ("ts" "tsx") :textual-p t)
-     (:mime-type "text/plain" :extensions ("lisp" "lsp" "cl" "asd") :textual-p t)
+     (:mime-type "text/plain" :extensions ("lisp" "lsp" "cl" "asd" "py") :textual-p t)
      (:mime-type "application/pdf" :extensions ("pdf"))
      (:mime-type "image/png" :extensions ("png"))
      (:mime-type "image/jpeg" :extensions ("jpg" "jpeg"))
