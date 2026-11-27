@@ -72,6 +72,17 @@ This file contains the plain text Markdown instructions that tell the AI who it 
 
 Loads a persona from the `~/.Personas/` directory and creates a new conversation using its configuration.
 
+### Generating personas
+
+`random-persona-spec` samples (or accepts explicitly) persona traits: gender, verbosity, sarcasm, education, social class, region, era, temperament, humor, quirks, `:swearing` (0 "Oh Sugar!" … 5 "Son-of-a-goddam-fucking-bitch!") and `:flirting` (0 none, the default … 3 PG-13+). `generate-persona!` then asks an LLM for each section (one-shot prompted) and writes `~/.Personas/<Name>/system-instructions.md` and a minimal `config.lisp`. Fixed boundary text keeps every generated persona in character and within built-in guidelines.
+
+```lisp
+(generate-persona! (random-persona-spec :seed 42 :swearing 5 :flirting 0)
+                   :backend :gemini)   ; add :force-p t to overwrite
+```
+
+`persona-wizard` is a guided questionnaire that builds the spec interactively: how to address you, the persona's name, a one-line concept ("a goth chick", "a stuffy British butler"), and an adult age (21–121, `indeterminate`, or a descriptive string for ancient non-humans — never a child). The concept selects an archetype whose traits become the defaults for the follow-up questions (non-human concepts skip education/class and ask where they come from), and it ends by eliciting a quirk. `(persona-wizard :generate-p t)` offers to generate the files afterwards.
+
 **Basic Usage:**
 ```commonlisp
 (setf (current-default-conversation) (new-chat-persona "MyPersona"))
