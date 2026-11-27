@@ -56,7 +56,7 @@
      (:file "tool-arguments"     :pathname "mcp/tool-arguments" :depends-on ("package" "mcp"))
      (:file "filesystem-tools"   :pathname "mcp/filesystem-tools" :depends-on ("package" "vars" "data" "json-utils" "mcp" "tool-arguments"))
      (:file "chatbot-state-tools" :pathname "mcp/chatbot-state-tools" :depends-on ("package" "data" "json-utils" "mcp" "tool-arguments"))
-     (:file "eval-grounding-tools" :pathname "mcp/eval-grounding-tools" :depends-on ("package" "vars" "json-utils" "mcp" "tool-arguments" "http-utils" "prompt-decoration"))
+     (:file "eval-grounding-tools" :pathname "mcp/eval-grounding-tools" :depends-on ("package" "vars" "json-utils" "mcp" "tool-arguments" "http-utils" "prompt-decoration" "facecam" "attachments"))
      (:file "git-tools"          :pathname "mcp/git-tools" :depends-on ("package" "data" "mcp"))
      (:file "shell-tools"        :pathname "mcp/shell-tools" :depends-on ("package" "data" "mcp" "tool-arguments"))
      (:file "planner-minion-tools" :pathname "mcp/planner-minion-tools" :depends-on ("package" "vars" "data" "json-utils" "mcp" "tool-arguments"))
@@ -93,6 +93,7 @@
      (:file "sandbox-personas"   :pathname "orchestration/sandbox-personas" :depends-on ("package" "data" "conversation-compression" "prompt-decoration" "text-utils" "chat"))
      (:file "prompt-tools"       :pathname "tools/prompt-tools" :depends-on ("package" "vars" "chat" "attachment-paths"))
      (:file "screenshot-tools"   :pathname "tools/screenshot-tools" :depends-on ("package" "attachment-paths" "chat"))
+     (:file "facecam"            :pathname "tools/facecam" :depends-on ("package"))
      (:file "narc"               :pathname "tools/narc" :depends-on ("package" "attachment-paths" "chat"))
      (:file "news-tools"         :pathname "tools/news-tools" :depends-on ("package" "chat"))))))
 

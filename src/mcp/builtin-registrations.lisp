@@ -25,6 +25,12 @@
 (define-builtin-tool "fetchUrl" (bot arguments)
   (execute-fetch-url-tool bot arguments tool-name))
 
+(define-builtin-tool "narcPeek" (bot arguments)
+  (execute-narc-peek-tool bot arguments tool-name))
+
+(define-builtin-tool "bossPeek" (bot arguments)
+  (execute-boss-peek-tool bot arguments tool-name))
+
 (define-builtin-tool "queryMemory" (bot arguments)
   (execute-query-memory-tool bot arguments tool-name))
 

@@ -249,9 +249,19 @@
                               ("response" . ,response-payload))))))))
 
 (defun google-tool-success-message (id name args-str res-text tool-call)
-  "Returns the Google tool success response message."
+  "Returns the Google tool success response message.
+Media results are attached as functionResponse inlineData parts."
   (declare (ignore id args-str tool-call))
-  (google-function-response-message name `(("result" . ,res-text))))
+  (if (tool-media-result-p res-text)
+      `(("role" . "user")
+        ("parts" . ,(vector
+                     (list (cons "functionResponse"
+                                 `(("name" . ,name)
+                                   ("response" . (("result" . ,(tool-media-result-description res-text))))
+                                   ("parts" . ,(vector
+                                                `(("inlineData" . (("mimeType" . ,(tool-media-result-mime-type res-text))
+                                                                   ("data" . ,(tool-media-result-base64-data res-text)))))))))))))
+      (google-function-response-message name `(("result" . ,res-text)))))
 
 (defun google-tool-error-message (id name args-str condition tool-call)
   "Returns the Google tool error response message."
@@ -280,6 +290,75 @@
   (append (list (google-tool-call-model-message (car tool-calls)))
          tool-results))
 
+(defparameter *superseded-tool-media-names* '("narcPeek" "bossPeek")
+  "Names of tools whose media results go stale once the same tool returns a newer one.
+When a fresh media result from one of these tools enters Google history, the media of every
+earlier result from that tool is replaced by a short text placeholder.")
+
+(defun google-message-parts (message)
+  "Returns the parts vector of the Google-format MESSAGE, or NIL when it has none."
+  (cdr (assoc "parts" message :test #'string=)))
+
+(defun google-media-function-response-name (part)
+  "Returns the tool name when PART is a functionResponse carrying nested media parts, else NIL."
+  (let ((response (cdr (assoc "functionResponse" part :test #'string=))))
+    (and response
+         (assoc "parts" response :test #'string=)
+         (cdr (assoc "name" response :test #'string=)))))
+
+(defun google-messages-media-tool-names (messages)
+  "Returns the superseding tool names whose media function responses appear in MESSAGES."
+  (fold-left (lambda (names message)
+               (fold-left (lambda (names part)
+                            (let ((name (google-media-function-response-name part)))
+                              (if (and name
+                                       (member name *superseded-tool-media-names* :test #'string=))
+                                  (adjoin name names :test #'string=)
+                                  names)))
+                          names
+                          (coerce (or (google-message-parts message) #()) 'list)))
+             '()
+             messages))
+
+(defun google-function-response-media-placeholder (part names)
+  "Returns PART with its media replaced by \"[<tool> image]\" text when PART is a media
+functionResponse from one of NAMES; otherwise returns PART unchanged."
+  (let ((name (google-media-function-response-name part)))
+    (if (and name (member name names :test #'string=))
+        `(("functionResponse" . (("name" . ,name)
+                                 ("response" . (("result" . ,(format nil "[~A image]" name)))))))
+        part)))
+
+(defun google-message-without-tool-media (message names)
+  "Returns MESSAGE with media function responses from the tools in NAMES replaced by placeholders."
+  (let ((parts (google-message-parts message)))
+    (if (and parts (google-messages-media-tool-names (list message)))
+        (mapcar (lambda (entry)
+                  (if (and (stringp (car entry)) (string= (car entry) "parts"))
+                      (cons "parts" (map 'vector
+                                         (lambda (part)
+                                           (google-function-response-media-placeholder part names))
+                                         parts))
+                      entry))
+                message)
+        message)))
+
+(defun supersede-google-tool-media (messages fresh-messages)
+  "Returns MESSAGES with stale media removed: for each tool in *SUPERSEDED-TOOL-MEDIA-NAMES*
+whose media result appears in FRESH-MESSAGES, every earlier media result from that tool in
+MESSAGES is replaced by a \"[<tool> image]\" text placeholder."
+  (let ((names (google-messages-media-tool-names fresh-messages)))
+    (if names
+        (mapcar (lambda (message) (google-message-without-tool-media message names)) messages)
+        messages)))
+
+(defun supersede-google-history-tool-media (history-messages recursion-messages)
+  "Returns HISTORY-MESSAGES, whose tail is the RECURSION-MESSAGES just appended, with stale
+tool media in the earlier messages replaced by placeholders."
+  (let ((fresh-count (length recursion-messages)))
+    (append (supersede-google-tool-media (butlast history-messages fresh-count) recursion-messages)
+            (last history-messages fresh-count))))
+
 (defun google-tool-recursion-state (bot conversation outcome recursive-history recursion-messages)
   "Returns the next Google request state after one tool-recursion round."
   (google-request-state
@@ -289,9 +368,10 @@
    (getf outcome :file-attachments)
    (getf outcome :effective-model)
    (getf outcome :effective-generation-config)
-   :request-contents (append (getf outcome :request-contents)
+   :request-contents (append (supersede-google-tool-media (getf outcome :request-contents)
+                                                          recursion-messages)
                             (messages-without-turn-tags recursion-messages))
-   :history-messages recursive-history
+   :history-messages (supersede-google-history-tool-media recursive-history recursion-messages)
    :cached-content-name (getf outcome :cached-content-name)
    :bypass-cache-p (getf outcome :bypass-cache-p)
    :malformed-response-fallback-attempted-p

@@ -3,6 +3,20 @@
 
 (in-package "CHATBOT")
 
+(defstruct (tool-media-result (:constructor make-tool-media-result))
+  "A tool result carrying binary media (e.g. an image) instead of text."
+  (mime-type nil :type string :read-only t)
+  (base64-data nil :type string :read-only t)
+  (description "" :type string :read-only t))
+
+(defun tool-result-text (result)
+  "Returns the text form of tool RESULT; media results become a textual placeholder."
+  (if (tool-media-result-p result)
+      (format nil "[~A: ~A, returned as media; not viewable by this backend]"
+              (tool-media-result-description result)
+              (tool-media-result-mime-type result))
+      result))
+
 (defun builtin-read-file-lines-tool ()
   "Returns the built-in readFileLines tool definition."
   '((:name . "readFileLines")
@@ -123,6 +137,20 @@
                       (:properties . (("url" . ((:type . "string")
                                                 (:description . "The absolute URL of the web page to fetch.")))))
                       (:required . ("url"))))))
+
+(defun builtin-narc-peek-tool ()
+  "Returns the built-in narcPeek tool definition."
+  '((:name . "narcPeek")
+    (:description . "Captures the current frame of the Narc screen and returns it as an image.")
+    (:input-schema . ((:type . "object")
+                      (:properties . nil)))))
+
+(defun builtin-boss-peek-tool ()
+  "Returns the read-only, approval-free bossPeek tool definition."
+  '((:name . "bossPeek")
+    (:description . "Captures the current frame from the Elgato Facecam MK.2 looking into the study and returns it as an image.")
+    (:input-schema . ((:type . "object")
+                      (:properties . nil)))))
 
 (defun builtin-query-memory-tool ()
   "Returns the built-in queryMemory tool definition."
@@ -467,6 +495,9 @@
           (push (cons :built-in (builtin-fetch-url-tool)) tools))
         (when (chatbot-persona-name bot)
           (push (cons :built-in (builtin-query-memory-tool)) tools))
+        (when (narc-available-p)
+          (push (cons :built-in (builtin-narc-peek-tool)) tools))
+        (push (cons :built-in (builtin-boss-peek-tool)) tools)
         (when (chatbot-enable-eval-p bot)
           (push (cons :built-in (builtin-eval-tool)) tools))
         (when (chatbot-enable-shell-p bot)

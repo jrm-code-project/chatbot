@@ -3,6 +3,118 @@
 (in-package "CHATBOT")
 (fiveam:in-suite chatbot-suite)
 
+(fiveam:test test-boss-peek-appears-in-provider-declarations
+  (let* ((bot (make-instance 'chatbot))
+         (google-tools (generate-content-request-tools bot))
+         (google-functions (mcp-val "functionDeclarations" (first google-tools)))
+         (declarations
+           (list (find "bossPeek" google-functions :test #'equal
+                       :key (lambda (item) (mcp-val "name" item)))
+                 (find "bossPeek" (interaction-request-tools bot) :test #'equal
+                       :key (lambda (item) (mcp-val "name" item)))
+                 (mcp-val "function"
+                          (find "bossPeek" (openai-request-tools bot) :test #'equal
+                                :key (lambda (item)
+                                       (mcp-val "name" (mcp-val "function" item))))))))
+    (mapc (lambda (declaration)
+            (fiveam:is (not (null declaration)))
+            (let* ((schema (mcp-val "parameters" declaration))
+                   (json (cl-json:encode-json-to-string schema)))
+              (fiveam:is (string-equal "object" (schema-field-value schema "type")))
+              (fiveam:is (not (null (search "\"properties\":{}" json))))))
+          declarations)))
+
+(fiveam:test test-boss-peek-dispatch-returns-native-image-without-approval
+  (uiop:with-temporary-file (:pathname path :type "jpg")
+    (with-open-file (stream path :direction :output :if-exists :supersede
+                                :element-type '(unsigned-byte 8))
+      (write-sequence #(255 216 255 217) stream))
+    (let ((original-capture (symbol-function 'capture-facecam-frame))
+          (*query-io* (make-two-way-stream (make-string-input-stream "")
+                                          (make-string-output-stream))))
+      (unwind-protect
+           (progn
+             (setf (symbol-function 'capture-facecam-frame) (lambda () path))
+             (let* ((media (execute-chatbot-tool-by-name (make-instance 'chatbot)
+                                                        "bossPeek" (empty-json-object)))
+                    (gemini (gemini-tool-result-message "id" "bossPeek" "{}" media nil))
+                    (google (google-tool-success-message "id" "bossPeek" "{}" media nil))
+                    (inline (mcp-val "inlineData"
+                                     (aref (mcp-val "parts"
+                                                    (mcp-val "functionResponse"
+                                                             (aref (mcp-val "parts" google) 0)))
+                                           0))))
+               (fiveam:is (typep media 'tool-media-result))
+               (fiveam:is (string= "image/jpeg" (tool-media-result-mime-type media)))
+               (fiveam:is (string= "/9j/2Q==" (tool-media-result-base64-data media)))
+               (fiveam:is (string= "/9j/2Q==" (mcp-val "data" inline)))
+               (fiveam:is (string= "image" (mcp-val "type" (first (mcp-val "result" gemini)))))))
+        (setf (symbol-function 'capture-facecam-frame) original-capture)))))
+
+(fiveam:test test-facecam-capture-command-and-failures
+  (uiop:with-temporary-file (:pathname path :type "jpg")
+    (let ((*facecam-temp-path* path)
+          (*facecam-device-name* "Test Facecam")
+          (original-run-program (symbol-function 'uiop:run-program)))
+      (unwind-protect
+           (progn
+             (setf (symbol-function 'uiop:run-program)
+                   (lambda (command &rest options)
+                     (fiveam:is (equal '("ffmpeg" "-hide_banner" "-loglevel" "error"
+                                        "-nostdin" "-y" "-f" "dshow"
+                                        "-video_size" "1280x720" "-i" "video=Test Facecam"
+                                        "-vframes" "1" "-q:v" "3" "-update" "1")
+                                       (butlast command)))
+                     (fiveam:is (equal (uiop:native-namestring path) (car (last command))))
+                     (fiveam:is (eq :string (getf options :error-output)))
+                     (fiveam:is (null (probe-file path)))
+                     (with-open-file (stream path :direction :output
+                                                  :element-type '(unsigned-byte 8))
+                       (write-sequence #(255 216 255 217) stream))
+                     (values "" "" 0)))
+             (fiveam:is (equal path (capture-facecam-frame)))
+             (setf (symbol-function 'uiop:run-program)
+                   (lambda (&rest arguments)
+                     (declare (ignore arguments))
+                     (values "" "Camera busy" 1)))
+             (multiple-value-bind (result diagnostic) (capture-facecam-frame)
+               (fiveam:is (null result))
+               (fiveam:is (not (null (search "Camera busy" diagnostic)))))
+             (fiveam:signals mcp-tool-execution-error
+               (execute-chatbot-tool-by-name (make-instance 'chatbot)
+                                             "bossPeek" (empty-json-object)))
+             (setf (symbol-function 'uiop:run-program)
+                   (lambda (&rest arguments)
+                     (declare (ignore arguments))
+                     (values "" "" 0)))
+             (fiveam:is (null (capture-facecam-frame)))
+             (setf (symbol-function 'uiop:run-program)
+                   (lambda (&rest arguments)
+                     (declare (ignore arguments))
+                     (error "ffmpeg not found")))
+             (multiple-value-bind (result diagnostic) (capture-facecam-frame)
+               (fiveam:is (null result))
+               (fiveam:is (not (null (search "ffmpeg not found" diagnostic))))))
+        (setf (symbol-function 'uiop:run-program) original-run-program)))))
+
+(fiveam:test test-media-tool-result-is-returned-natively-per-backend
+  (let ((media (make-tool-media-result :mime-type "image/jpeg"
+                                       :base64-data "QUJD"
+                                       :description "frame")))
+    (let* ((message (gemini-tool-result-message "id1" "narcPeek" "{}" media nil))
+           (part (first (cdr (assoc "result" message :test #'string=)))))
+      (fiveam:is (string= "image" (cdr (assoc "type" part :test #'string=))))
+      (fiveam:is (string= "image/jpeg" (cdr (assoc "mime_type" part :test #'string=))))
+      (fiveam:is (string= "QUJD" (cdr (assoc "data" part :test #'string=)))))
+    (let* ((message (google-tool-success-message "id1" "narcPeek" "{}" media nil))
+           (fn-resp (cdr (assoc "functionResponse" (aref (cdr (assoc "parts" message :test #'string=)) 0)
+                                :test #'string=)))
+           (inline (cdr (assoc "inlineData" (aref (cdr (assoc "parts" fn-resp :test #'string=)) 0)
+                               :test #'string=))))
+      (fiveam:is (string= "image/jpeg" (cdr (assoc "mimeType" inline :test #'string=)))))
+    (fiveam:is (stringp (cdr (assoc "content" (openai-tool-result-message "id1" "narcPeek" "{}" media nil)
+                                    :test #'string=))))))
+
 (defun read-test-file-octets-as-string (path)
   "Reads PATH as octets and returns an ASCII string for newline-sensitive assertions."
   (with-open-file (stream path :direction :input :element-type '(unsigned-byte 8))

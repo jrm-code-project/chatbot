@@ -1295,3 +1295,40 @@
                      (fiveam:is (< (abs (- 1.0 (car (first results)))) 1e-5))
                      (fiveam:is (string= "- Joe (person): likes Lisp" (cdr (first results))))))))))
       (uiop:delete-directory-tree mock-home :validate t))))
+
+
+(fiveam:test test-google-new-boss-peek-image-supersedes-only-boss-media
+  (let* ((media (make-tool-media-result :mime-type "image/jpeg" :base64-data "QUJD"))
+         (old (google-tool-success-message "old" "bossPeek" "{}" media nil))
+         (narc (google-tool-success-message "narc" "narcPeek" "{}" media nil))
+         (fresh (google-tool-success-message "new" "bossPeek" "{}" media nil))
+         (history (supersede-google-tool-media (list old narc) (list fresh)))
+         (response (mcp-val "functionResponse" (aref (mcp-val "parts" (first history)) 0))))
+    (fiveam:is (null (mcp-val "parts" response)))
+    (fiveam:is (string= "[bossPeek image]" (mcp-val "result" (mcp-val "response" response))))
+    (fiveam:is (equalp narc (second history)))))
+
+(fiveam:test test-google-new-narc-peek-image-replaces-older-images-with-placeholder
+  (flet ((peek (data)
+           (google-tool-success-message
+            "id" "narcPeek" "{}"
+            (make-tool-media-result :mime-type "image/jpeg" :base64-data data :description "shot")
+            nil))
+         (media-data (message)
+           (let ((response (cdr (assoc "functionResponse"
+                                       (aref (cdr (assoc "parts" message :test #'string=)) 0)
+                                       :test #'string=))))
+             (values (cdr (assoc "parts" response :test #'string=))
+                     (cdr (assoc "result" (cdr (assoc "response" response :test #'string=))
+                                 :test #'string=))))))
+    (let* ((old (peek "OLD"))
+           (other (google-tool-success-message "id" "readFileLines" "{}" "text" nil))
+           (new (peek "NEW"))
+           (history (supersede-google-history-tool-media (list old other new) (list new))))
+      (multiple-value-bind (parts result) (media-data (first history))
+        (fiveam:is (null parts))
+        (fiveam:is (string= "[narcPeek image]" result)))
+      (fiveam:is (equal other (second history)))
+      (fiveam:is (eq new (third history)))
+      (fiveam:is (equal (list old other)
+                        (supersede-google-tool-media (list old other) (list other)))))))

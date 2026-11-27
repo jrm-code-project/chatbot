@@ -208,6 +208,42 @@
                :tool-name tool-name
                :reason (format nil "Failed to fetch URL ~S: ~A" url e))))))
 
+(defun execute-narc-peek-tool (bot arguments tool-name)
+  "Runs the built-in narcPeek tool, returning the captured Narc frame as an image tool result."
+  (declare (ignore bot arguments))
+  (unless (narc-available-p)
+    (error 'mcp-tool-execution-error
+           :tool-name tool-name
+           :reason "Narc capture scripts are not available."))
+  (handler-case
+      (narc-peek-frame)
+    (error (e)
+      (error 'mcp-tool-execution-error
+             :tool-name tool-name
+             :reason (format nil "Narc peek failed: ~A" e)))))
+
+(defun execute-boss-peek-tool (bot arguments tool-name)
+  "Returns a live Facecam JPEG as native tool media without requesting approval."
+  (declare (ignore bot arguments))
+  (handler-case
+      (multiple-value-bind (image-path diagnostic) (capture-facecam-frame)
+        (unless image-path
+          (error 'mcp-tool-execution-error
+                 :tool-name tool-name
+                 :reason (or diagnostic "Facecam capture produced no image.")))
+        (let ((attachment (make-chat-file-attachment image-path)))
+          (make-tool-media-result
+           :mime-type (cdr (assoc :mime-type attachment))
+           :base64-data (cdr (assoc :base64-data attachment))
+           :description (format nil "Study camera capture (~A)"
+                                (cdr (assoc :display-name attachment))))))
+    (mcp-tool-execution-error (condition)
+      (error condition))
+    (error (condition)
+      (error 'mcp-tool-execution-error
+             :tool-name tool-name
+             :reason (format nil "Boss peek failed: ~A" condition)))))
+
 (defun execute-query-memory-tool (bot arguments tool-name)
   "Runs the built-in queryMemory tool, proactively querying BOT's persona-scoped ChromaDB
 Memory collection (the same vector database consulted automatically before each prompt)

@@ -41,7 +41,7 @@
   `(("role" . "tool")
     ("tool_call_id" . ,id)
     ("name" . ,name)
-    ("content" . ,res-text)))
+    ("content" . ,(tool-result-text res-text))))
 
 (defun openai-tool-error-message (id name args-str condition tool-call)
   "Returns the OpenAI-compatible tool role message for a failed tool call."

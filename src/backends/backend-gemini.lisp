@@ -58,8 +58,9 @@ chain; see GEMINI-FUNCTION-RESPONSE-TURN-ERROR-P)."
                                      (or current-interaction-id
                                          (conversation-interaction-id conversation))))))
 
-(defun gemini-function-result-payload (type name id signature result-part)
+(defun gemini-function-result-payload (type name id signature result-parts)
   "Returns one Gemini Interactions function_result payload, echoing SIGNATURE when present.
+RESULT-PARTS is the list of content parts making up the result.
 Gemini requires the thought signature carried on the originating function_call step to be
 echoed back on its function_result, or later turns are rejected once the reasoning chain is
 no longer consistent (\"function response turn ... immediately after a function call turn\")."
@@ -69,19 +70,25 @@ no longer consistent (\"function response turn ... immediately after a function 
      ("call_id" . ,id))
    (when signature
      (list (cons "signature" signature)))
-   `(("result" . ,(list result-part)))))
+   `(("result" . ,result-parts))))
 
 (defun gemini-tool-result-message (id name args-str res-text tool-call)
-  "Returns the Gemini Interactions function_result payload for a successful tool call."
+  "Returns the Gemini Interactions function_result payload for a successful tool call.
+Media results are returned as native image/audio/video content parts."
   (declare (ignore args-str))
-  (gemini-function-result-payload "function_result" name id (cdr (assoc :signature tool-call))
-                                  `(("type" . "text") ("text" . ,res-text))))
+  (gemini-function-result-payload
+   "function_result" name id (cdr (assoc :signature tool-call))
+   (if (tool-media-result-p res-text)
+       (list `(("type" . ,(mime-type-interaction-content-type (tool-media-result-mime-type res-text)))
+                ("data" . ,(tool-media-result-base64-data res-text))
+                ("mime_type" . ,(tool-media-result-mime-type res-text))))
+       (list `(("type" . "text") ("text" . ,res-text))))))
 
 (defun gemini-tool-error-message (id name args-str condition tool-call)
   "Returns the Gemini Interactions function_result payload for a failed tool call."
   (declare (ignore args-str))
   (gemini-function-result-payload "function_result" name id (cdr (assoc :signature tool-call))
-                                  `(("type" . "text") ("text" . ,(chatbot-tool-error-text name condition)))))
+                                  (list `(("type" . "text") ("text" . ,(chatbot-tool-error-text name condition))))))
 
 (defun gemini-tool-arguments-log-label (name tool-call)
   "Returns the debug label for one Gemini tool request."
