@@ -224,6 +224,21 @@
                                                    (:description . "Number of clicks, 1-3 (default 1); 2 double-clicks.")))))
                       (:required . ("x" "y"))))))
 
+(defun builtin-narc-calibrate-tool ()
+  "Returns the built-in narcCalibrate tool definition."
+  '((:name . "narcCalibrate")
+    (:description . "Calibrates the V-Bridge dongle's absolute mouse so narcClick lands where intended. The dongle sends the HID position  norm = pixel / (screenWidth - 1) * 32767 + offset  (same for Y), so screenWidth/screenHeight act as scale factors (nominal values: the Narc's real resolution, default 1920x1080) and screenXOffset/screenYOffset are raw HID units (32767 = full screen, so 1 pixel is about 17 units on a 1920 wide screen; negative allowed) that shift the pointer. All four values are set together. CALIBRATION PROTOCOL: (1) call narcCalibrate with the real resolution and offsets 0. (2) Use narcClick with button \"none\" to move the pointer to known targets: the four corners (0,0), (1919,0), (0,1079), (1919,1079) and the centre (960,540); the dongle also traces a tiny + at the pointer every 15 seconds to make it easier to see, so take narcPeek more than once if needed. (3) After each move call narcPeek and read the pointer's actual pixel position. (4) Fix the offsets from the top-left error: new offset = old offset + (target - actual) * 32767 / (screenWidth - 1) for X, likewise for Y. (5) Fix the scale from the far corner using the measured left/right positions: new screenWidth = 1 + (screenWidth - 1) * (actual_right - actual_left) / (target_right - target_left) (same for height with top/bottom); apply the offset correction after the scale correction. (6) Re-run narcCalibrate and repeat steps 2-5 until every target is within 2 pixels, then also verify the centre and a mid-edge point. narcPeek images have side bars, so convert pointer positions to screen pixels before comparing.")
+    (:input-schema . ((:type . "object")
+                      (:properties . (("screenWidth" . ((:type . "integer")
+                                                        (:description . "Horizontal scale in pixels (2-65535); start with the Narc's real screen width, e.g. 1920.")))
+                                      ("screenHeight" . ((:type . "integer")
+                                                         (:description . "Vertical scale in pixels (2-65535); start with the real screen height, e.g. 1080.")))
+                                      ("screenXOffset" . ((:type . "integer")
+                                                          (:description . "Horizontal offset in raw HID units (-32767 to 32767); positive moves the pointer right. Start at 0.")))
+                                      ("screenYOffset" . ((:type . "integer")
+                                                          (:description . "Vertical offset in raw HID units (-32767 to 32767); positive moves the pointer down. Start at 0.")))))
+                      (:required . ("screenWidth" "screenHeight" "screenXOffset" "screenYOffset"))))))
+
 (defun builtin-query-memory-tool ()
   "Returns the built-in queryMemory tool definition."
   '((:name . "queryMemory")
@@ -577,7 +592,8 @@
           (push (cons :built-in (builtin-narc-release-tool)) tools)
           (push (cons :built-in (builtin-narc-release-all-tool)) tools)
           (push (cons :built-in (builtin-narc-raw-hid-tool)) tools)
-          (push (cons :built-in (builtin-narc-click-tool)) tools))
+          (push (cons :built-in (builtin-narc-click-tool)) tools)
+          (push (cons :built-in (builtin-narc-calibrate-tool)) tools))
         (when (chatbot-enable-eval-p bot)
           (push (cons :built-in (builtin-eval-tool)) tools))
         (when (chatbot-enable-shell-p bot)

@@ -407,6 +407,42 @@
                  :tool-name tool-name
                  :reason (format nil "narcClick failed: ~A" e)))))))
 
+(defun execute-narc-calibrate-tool (bot arguments tool-name)
+  "Runs the built-in narcCalibrate tool, sending the S: calibration command to the dongle."
+  (unless (chatbot-enable-narc-type-p bot)
+    (error 'mcp-tool-execution-error
+           :tool-name tool-name
+           :reason "narcCalibrate tool is not enabled."))
+  (unless (narc-type-available?)
+    (error 'mcp-tool-execution-error
+           :tool-name tool-name
+           :reason "The V-Bridge BLE sender script is not available."))
+  (flet ((integer-argument (name keyword)
+           (multiple-value-bind (foundp value) (builtin-tool-argument arguments name keyword)
+             (unless foundp
+               (error 'mcp-tool-execution-error
+                      :tool-name tool-name
+                      :reason (format nil "~A is required." name)))
+             (normalize-builtin-tool-integer-argument value name tool-name))))
+    (let* ((width (integer-argument "screenWidth" :screen-width))
+           (height (integer-argument "screenHeight" :screen-height))
+           (x-offset (integer-argument "screenXOffset" :screen-x-offset))
+           (y-offset (integer-argument "screenYOffset" :screen-y-offset))
+           (command (handler-case (narc-calibrate-command width height x-offset y-offset)
+                      (error (e)
+                        (error 'mcp-tool-execution-error
+                               :tool-name tool-name :reason (princ-to-string e))))))
+      (handler-case
+          (progn (funcall *narc-type-function* (list command) :delay-ms 50)
+                 (setf *narc-screen-width* width
+                       *narc-screen-height* height)
+                 (format nil "Calibrated the Narc pointer: width ~D, height ~D, x offset ~D, y offset ~D (~A)."
+                         width height x-offset y-offset command))
+        (error (e)
+          (error 'mcp-tool-execution-error
+                 :tool-name tool-name
+                 :reason (format nil "narcCalibrate failed: ~A" e)))))))
+
 (defun execute-query-memory-tool (bot arguments tool-name)
   "Runs the built-in queryMemory tool, proactively querying BOT's persona-scoped ChromaDB
 Memory collection (the same vector database consulted automatically before each prompt)

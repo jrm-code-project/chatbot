@@ -3103,6 +3103,28 @@ New Line 3")))
     (fiveam:signals mcp-tool-execution-error
       (execute-chatbot-tool (make-instance 'chatbot) :built-in "narcClick" '(("x" . 0) ("y" . 0))))))
 
+(fiveam:test test-execute-chatbot-tool-narc-calibrate
+  (let* ((calls '())
+         (*narc-screen-width* 1920)
+         (*narc-screen-height* 1080)
+         (*narc-ble-script* (asdf:system-relative-pathname "chatbot" "chatbot.asd"))
+         (*narc-type-function* (lambda (commands &key delay-ms)
+                                 (declare (ignore delay-ms))
+                                 (push commands calls)))
+         (bot (make-instance 'chatbot :enable-narc-type-p t)))
+    (execute-chatbot-tool bot :built-in "narcCalibrate"
+                          '(("screenWidth" . 2560) ("screenHeight" . 1440)
+                            ("screenXOffset" . -12) ("screenYOffset" . 30)))
+    (fiveam:is (equal '(("S:2560,1440,-12,30")) (reverse calls)))
+    (fiveam:is (= 2560 *narc-screen-width*))
+    (fiveam:is (= 1440 *narc-screen-height*))
+    (fiveam:signals mcp-tool-execution-error
+      (execute-chatbot-tool bot :built-in "narcCalibrate"
+                            '(("screenWidth" . 1) ("screenHeight" . 1080)
+                              ("screenXOffset" . 0) ("screenYOffset" . 0))))
+    (fiveam:signals mcp-tool-execution-error
+      (execute-chatbot-tool bot :built-in "narcCalibrate" '(("screenWidth" . 1920))))))
+
 (fiveam:test test-narc-capture-x-to-screen-x
   (fiveam:is (= 0 (narc-capture-x-to-screen-x 0)))
   (fiveam:is (= 0 (narc-capture-x-to-screen-x 96)))

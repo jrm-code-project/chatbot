@@ -49,9 +49,15 @@ advertisement = ProvideServicesAdvertisement(uart)
 
 report = bytearray(6)
 
-def move_abs(pixel_x, pixel_y, width=1920, height=1080, buttons=0, wheel=0):
-    norm_x = int((pixel_x / (width - 1)) * 32767)
-    norm_y = int((pixel_y / (height - 1)) * 32767)
+screen_width=1920
+screen_height=1200
+screen_x_offset=0
+screen_y_offset=0
+
+def move_abs(pixel_x, pixel_y, screen_width, screen_height, buttons=0, wheel=0):
+    # Offsets are raw HID units added after scaling; clamp to the valid 0-32767 range.
+    norm_x = max(0, min(32767, int(((pixel_x / (screen_width - 1)) * 32767) + screen_x_offset)))
+    norm_y = max(0, min(32767, int(((pixel_y / (screen_height - 1)) * 32767) + screen_y_offset)))
 
     report[0] = buttons           # 1=Left, 2=Right, 4=Middle
     report[1] = norm_x & 0xFF
@@ -65,7 +71,7 @@ cmd_queue = []
 cmd_count = 0
 KEY_PRESS_SECONDS = 0.008
 KEY_RELEASE_SECONDS = 0.008
-BRIDGE_CAPABILITIES = "PACED"
+BRIDGE_CAPABILITIES = "PACED,KEEPALIVE"
 
 
 async def type_text(text):
@@ -80,6 +86,10 @@ async def type_text(text):
 
 async def execute_command(cmd):
     global stat_lbl
+    global screen_height
+    global screen_width
+    global screen_x_offset
+    global screen_y_offset
 
     if cmd.startswith("A:"):
         parts = [int(p) for p in cmd[2:].split(",") if p.strip()]
@@ -87,7 +97,7 @@ async def execute_command(cmd):
         absy = parts[1] if len(parts) > 1 else 0
         buttons = parts[2] if len(parts) > 2 else 0
         wheel = parts[3] if len(parts) > 3 else 0
-        move_abs(absx, absy, 1920, 1080, buttons, wheel)
+        move_abs(absx, absy, screen_width, screen_height, buttons, wheel)
     elif cmd.startswith("C:"):
         names = [s.strip().upper() for s in cmd[2:].split("+") if s.strip()]
         codes = [getattr(Keycode, n) for n in names if hasattr(Keycode, n)]
@@ -103,6 +113,17 @@ async def execute_command(cmd):
         kc_name = cmd[2:].upper()
         if hasattr(Keycode, kc_name):
             kbd.release(getattr(Keycode, kc_name))
+    elif cmd.startswith("S:"):
+        parts = [int(p) for p in cmd[2:].split(",") if p.strip()]
+        # Width/height below 2 would divide by zero in move_abs.
+        if len(parts) > 0 and parts[0] >= 2:
+            screen_width = parts[0]
+        if len(parts) > 1 and parts[1] >= 2:
+            screen_height = parts[1]
+        if len(parts) > 2:
+            screen_x_offset = parts[2]
+        if len(parts) > 3:
+            screen_y_offset = parts[3]
     elif cmd.startswith("X:"):
         report = bytes.fromhex(cmd[2:])
         if (report):
@@ -129,6 +150,9 @@ async def execute_queued_command(cmd):
     """Run legacy commands or acknowledge a session-tagged command after execution."""
     if cmd.startswith("H:"):
         uart.write(("READY:" + cmd[2:] + ":" + BRIDGE_CAPABILITIES + "\n").encode("utf-8"))
+    elif cmd.startswith("PING:"):
+        # Keepalive: lets the host detect a dead link and keeps BLE traffic flowing.
+        uart.write(("PONG:" + cmd[5:] + "\n").encode("utf-8"))
     elif cmd.startswith("Q:"):
         _, session, sequence, command = cmd.split(":", 3)
         try:
@@ -187,6 +211,9 @@ async def ble_worker():
             await asyncio.sleep(0.01)
 
         uart.reset_input_buffer()
+        cmd_queue.clear()
+        # A dropped host must not leave keys held down.
+        kbd.release_all()
         ble_lbl.text = "BLE: Disconnected"
         ble_lbl.color = 0xFF0000
         await asyncio.sleep(0.5)

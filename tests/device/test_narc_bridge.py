@@ -258,6 +258,7 @@ class NarcBridgeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(0, self.bridge.uart.dropped)
 
     async def test_mouse_and_raw_hid_commands_still_execute(self):
+        self.bridge.screen_height = 1080
         commands = ["A:1919,1079,0", "A:1919,1079,1", "A:1919,1079,0",
                     "X:0000040000000000"]
         result, errors = await self.run_sender(commands)
@@ -285,6 +286,51 @@ class NarcBridgeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("may have already run", errors)
         self.assertEqual("A", "".join(self.bridge.layout.typed))
         self.assertEqual(2, sum(kind == "send" for kind, _ in self.bridge.uart.events))
+
+    async def test_keepalive_ping_is_answered_and_connection_is_reused(self):
+        client = FakeClient(self.bridge)
+        opened = []
+        self.sender.BleakClient = lambda device, timeout: opened.append(1) or client
+        daemon = self.sender.Daemon()
+        daemon.touch()
+        first = await daemon.handle_request({"commands": ["K:a"], "delay_ms": 0})
+        self.assertTrue(await daemon.keepalive_once())
+        second = await daemon.handle_request({"commands": ["K:b"], "delay_ms": 0})
+        self.assertEqual((True, True, 1), (first["ok"], second["ok"], len(opened)))
+        self.assertEqual("ab", "".join(self.bridge.layout.typed))
+        self.assertIn("KEEPALIVE", daemon.link.capabilities)
+        self.assertTrue(any(kind == "reply" and text.startswith("PONG:")
+                            for kind, text in self.bridge.uart.events))
+        await daemon.drop_link()
+
+    async def test_daemon_reconnects_after_the_link_drops(self):
+        opened = []
+
+        def make_client(device, timeout):
+            opened.append(1)
+            return FakeClient(self.bridge)
+
+        self.sender.BleakClient = make_client
+        daemon = self.sender.Daemon()
+        daemon.touch()
+        await daemon.handle_request({"commands": ["K:a"], "delay_ms": 0})
+        daemon.link.client.is_connected = False
+        self.assertTrue(await daemon.keepalive_once())
+        self.assertEqual(2, len(opened))
+        response = await daemon.handle_request({"commands": ["K:b"], "delay_ms": 0})
+        self.assertTrue(response["ok"])
+        self.assertEqual("ab", "".join(self.bridge.layout.typed))
+        await daemon.drop_link()
+
+    async def test_failed_ping_drops_the_link(self):
+        self.sender.BleakClient = lambda device, timeout: FakeClient(self.bridge)
+        self.sender.PING_TIMEOUT = 0.05
+        daemon = self.sender.Daemon()
+        daemon.touch()
+        await daemon.handle_request({"commands": ["K:a"], "delay_ms": 0})
+        self.bridge.execute_queued_command = mock.AsyncMock()
+        self.assertFalse(await daemon.keepalive_once())
+        self.assertIsNone(daemon.link)
 
     async def test_old_firmware_is_rejected_before_sending_input(self):
         self.sender.HANDSHAKE_TIMEOUT = 0.05

@@ -462,6 +462,20 @@ Held state lives here because the firmware's P:/R: commands do not hold keys on 
                           *narc-capture-content-width*)))
     (min (1- *narc-screen-width*) screen-x)))
 
+(defun narc-calibrate-command (screen-width screen-height screen-x-offset screen-y-offset)
+  "Returns the V-Bridge S: command that sets the firmware's absolute-mouse calibration.
+Width and height are pixel counts (>= 2); offsets are raw HID units (full range 0-32767)
+added after scaling, so they may be negative."
+  (unless (and (integerp screen-width) (<= 2 screen-width 65535))
+    (error "screenWidth must be an integer from 2 to 65535."))
+  (unless (and (integerp screen-height) (<= 2 screen-height 65535))
+    (error "screenHeight must be an integer from 2 to 65535."))
+  (unless (and (integerp screen-x-offset) (<= -32767 screen-x-offset 32767))
+    (error "screenXOffset must be an integer from -32767 to 32767."))
+  (unless (and (integerp screen-y-offset) (<= -32767 screen-y-offset 32767))
+    (error "screenYOffset must be an integer from -32767 to 32767."))
+  (format nil "S:~D,~D,~D,~D" screen-width screen-height screen-x-offset screen-y-offset))
+
 (defun narc-click-commands (x y &key (button "left") (clicks 1))
   "Returns the V-Bridge command lines that move the pointer to pixel X,Y and click BUTTON
 CLICKS times.  Each click is a press report followed by a release report, because the

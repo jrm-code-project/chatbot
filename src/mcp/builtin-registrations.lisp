@@ -52,6 +52,9 @@
 (define-builtin-tool "narcClick" (bot arguments)
   (execute-narc-click-tool bot arguments tool-name))
 
+(define-builtin-tool "narcCalibrate" (bot arguments)
+  (execute-narc-calibrate-tool bot arguments tool-name))
+
 (define-builtin-tool "queryMemory" (bot arguments)
   (execute-query-memory-tool bot arguments tool-name))
 
