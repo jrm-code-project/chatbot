@@ -50,7 +50,7 @@ advertisement = ProvideServicesAdvertisement(uart)
 report = bytearray(6)
 
 screen_width=1920
-screen_height=1200
+screen_height=1080
 screen_x_offset=0
 screen_y_offset=0
 
