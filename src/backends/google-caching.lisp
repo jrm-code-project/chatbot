@@ -261,7 +261,7 @@
                           (google-content-cache-headers api-key)
                           (cl-json:encode-json-to-string payload))
       (unless (member status '(200 201))
-        (error "Cached-content create responded with HTTP status ~A" status))
+        (error "Cached-content create responded with HTTP status ~A: ~A" status response-body))
       (let ((response (cl-json:decode-json-from-string response-body)))
         (unless (cached-content-response-name response)
           (error "Cached-content create response did not include a resource name."))
@@ -324,6 +324,29 @@
   (member (getf (classify-http-error condition) :reason)
           '(:not-found :permission-denied)))
 
+(defvar *google-content-cache-unsupported-models*
+  (make-hash-table :test #'equal #+sbcl :synchronized #+sbcl t)
+  "Model resource names whose cachedContents create request was rejected as unsupported.
+Explicit caching is skipped for these models for the rest of the process.")
+
+(defun google-content-cache-create-rejected-p (condition)
+  "Returns true when CONDITION is a 400 / INVALID_ARGUMENT rejection of a cachedContents create."
+  (eq (getf (classify-http-error condition) :reason) :invalid-argument))
+
+(defun google-content-cache-prefix-too-small-p (condition)
+  "Returns true when CONDITION says the cached prefix was below the model's token minimum.
+That rejection depends on the conversation, not the model, so it is not remembered."
+  (let* ((body (getf (classify-http-error condition) :body))
+         (text (string-downcase (if (stringp body) body (princ-to-string condition)))))
+    (or (search "too small" text)
+        (search "min_total_token_count" text))))
+
+(defun google-content-cache-model-unsupported-p (model)
+  "Returns true when explicit caching was previously rejected for MODEL."
+  (and model
+       (gethash (google-content-cache-model-resource-name model)
+                *google-content-cache-unsupported-models*)))
+
 (defun delete-google-content-cache (cached-content-name &key missing-ok-p)
   "Deletes CACHED-CONTENT-NAME and returns true when the API succeeds.
 When MISSING-OK-P is true, already-absent cache responses are tolerated,
@@ -361,7 +384,9 @@ or as 403/PERMISSION_DENIED."
          (existing-name (conversation-cached-content-name conversation))
          (existing-key (conversation-cached-content-key conversation))
          (existing-metadata (conversation-cached-content-metadata conversation)))
-    (when descriptor
+    (when (and descriptor
+               (not (google-content-cache-model-unsupported-p
+                     (cdr (assoc "model" (getf descriptor :body) :test #'string=)))))
       (if (and existing-name
                existing-key
                (string= existing-key (getf descriptor :fingerprint))
@@ -385,8 +410,24 @@ or as 403/PERMISSION_DENIED."
                  (when existing-name
                    (delete-google-content-cache existing-name :missing-ok-p t)
                    (clear-google-conversation-content-cache-state conversation))
-                 (let* ((response (create-google-content-cache conversation
-                                                               :effective-model effective-model))
+                 (let* ((response (handler-case
+                                      (create-google-content-cache conversation
+                                                                   :effective-model effective-model)
+                                    (error (condition)
+                                      (unless (google-content-cache-create-rejected-p condition)
+                                        (error condition))
+                                      (let ((remember-p (not (google-content-cache-prefix-too-small-p condition))))
+                                        (when remember-p
+                                          (setf (gethash (google-content-cache-model-resource-name descriptor-model)
+                                                         *google-content-cache-unsupported-models*)
+                                                t))
+                                        (log-message :warn
+                                                     (if remember-p
+                                                         "Model rejected explicit Gemini content caching; continuing without it."
+                                                         "Explicit Gemini content cache prefix rejected as too small; continuing without it this turn.")
+                                                     :context `(("model" . ,descriptor-model)
+                                                                ("error" . ,(princ-to-string condition)))))
+                                      (return-from ensure-google-conversation-content-cache nil))))
                         (name (cached-content-response-name response)))
                    (setf (conversation-cached-content-name conversation) name)
                    (setf (conversation-cached-content-key conversation)

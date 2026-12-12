@@ -303,6 +303,58 @@
         (assert-google-message-texts (second second-turn-contents) "model" '("Hello from Google non-streaming"))
         (assert-google-message-texts (third second-turn-contents) "user" '("Second live turn"))))))
 
+(defun call-with-rejected-google-content-cache (rejection-body function)
+  "Runs FUNCTION with a context whose cachedContents create answers 400 with REJECTION-BODY.
+FUNCTION receives the conversation and a thunk returning the captured URLs, oldest first."
+  (let ((captured-urls nil)
+        (captured-payloads nil)
+        (*google-content-cache-unsupported-models* (make-hash-table :test #'equal)))
+    (let* ((*gemini-base-url* "https://example.test/gemini")
+           (context
+             (make-runtime-context
+              :gemini-api-key-function (lambda () "mocked-google-api-key")
+              :http-post-function
+              (lambda (url &rest args)
+                (push url captured-urls)
+                (unless (search "/cachedContents" url)
+                  (push (getf args :content) captured-payloads))
+                (if (search "/cachedContents" url)
+                    (values rejection-body 400)
+                    (values "{\"candidates\": [{\"content\": {\"parts\": [{\"text\": \"Uncached reply\"}], \"role\": \"model\"}}]}" 200)))))
+           (conv (new-chat :backend :google
+                           :system-instruction "Be concise"
+                           :content-cache-policy :auto
+                           :content-cache-min-tokens 1
+                           :runtime-context context)))
+      (setf (conversation-persona-memory conv) "Stored persona memory.")
+      (funcall function conv (lambda () (reverse captured-urls)))
+      ;; No generateContent request may reference a cache.
+      (dolist (payload captured-payloads)
+        (fiveam:is-false (test-json-value-any (decode-test-json payload)
+                                              '("cachedContent" :cached-content)))))))
+
+(fiveam:test test-google-chat-continues-without-cache-when-model-rejects-explicit-caching
+  (call-with-rejected-google-content-cache
+   "{\"error\": {\"code\": 400, \"message\": \"Model does not support explicit caching.\", \"status\": \"INVALID_ARGUMENT\"}}"
+   (lambda (conv urls)
+     (fiveam:is (string= "Uncached reply" (chat "First live turn" :conversation conv)))
+     (fiveam:is (string= "Uncached reply" (chat "Second live turn" :conversation conv)))
+     (fiveam:is (null (conversation-cached-content-name conv)))
+     ;; The rejection is remembered for the model, so only the first turn tries to create a cache.
+     (fiveam:is (= 1 (count-if (lambda (url) (search "/cachedContents" url)) (funcall urls))))
+     (fiveam:is (= 3 (length (funcall urls)))))))
+
+(fiveam:test test-google-chat-retries-explicit-cache-after-prefix-too-small-rejection
+  (call-with-rejected-google-content-cache
+   "{\"error\": {\"code\": 400, \"message\": \"Cached content is too small. total_token_count=12, min_total_token_count=1024\", \"status\": \"INVALID_ARGUMENT\"}}"
+   (lambda (conv urls)
+     (fiveam:is (string= "Uncached reply" (chat "First live turn" :conversation conv)))
+     (fiveam:is (string= "Uncached reply" (chat "Second live turn" :conversation conv)))
+     (fiveam:is (null (conversation-cached-content-name conv)))
+     ;; A too-small prefix is not a model limitation, so each turn tries again.
+     (fiveam:is (= 2 (count-if (lambda (url) (search "/cachedContents" url)) (funcall urls))))
+     (fiveam:is (= 4 (length (funcall urls)))))))
+
 (fiveam:test test-google-chat-rebuilds-explicit-content-cache-when-somewhat-stale
   (let ((captured-urls nil)
         (captured-payloads nil)
