@@ -367,11 +367,13 @@ transient prompt decoration lasting +CHAT-EXTRA-PROMPT-DECORATION-TTL+ turns."
     new-conv))
 
 (defun decorate-live-user-input (chatbot input &key effective-model conversation (retrieve-p t))
-  "Decorates INPUT with transient prompt metadata and, when RETRIEVE-P, relevant diary entries and memories."
+  "Decorates INPUT with transient prompt metadata and, when RETRIEVE-P, relevant diary entries and memories.
+The second value is the same text without the retrieved entries: the form to keep in history, so
+that what was retrieved for one turn is not sent again with every later one."
   (if (and chatbot
            (stringp input))
       (if (search "=== Dynamic Context ===" input)
-          input
+          (values input input)
           (let* ((parts nil)
                  (persona (chatbot-persona-name chatbot))
                  (rag-p (and retrieve-p (memory-rag-supported? chatbot)))
@@ -391,18 +393,12 @@ transient prompt decoration lasting +CHAT-EXTRA-PROMPT-DECORATION-TTL+ turns."
                   (push (format-elapsed-time (- now last-prompt-time)) parts))
                 ;; For backward-compatible bridge phase, update the conversation object's internal slot
                 (setf (conversation-last-prompt-universal-time conversation) now)))
-            (let* ((suffix-parts nil))
-              (when parts
-                (push (format nil "~{~A~^ ~}" (reverse parts)) suffix-parts))
-              (when diary-text
-                (push diary-text suffix-parts))
-              (when memory-text
-                (push memory-text suffix-parts))
-              (when ttl-decorations-text
-                (push ttl-decorations-text suffix-parts))
-              (if suffix-parts
-                  (format nil "~A~%~%=== Dynamic Context ===~%~{~A~^~%~%~}"
-                          input
-                          (nreverse suffix-parts))
-                  input))))
-      input))
+            (let ((metadata (when parts (format nil "~{~A~^ ~}" (reverse parts)))))
+              (flet ((with-context (&rest texts)
+                       (let ((present (remove nil texts)))
+                         (if present
+                             (format nil "~A~%~%=== Dynamic Context ===~%~{~A~^~%~%~}" input present)
+                             input))))
+                (values (with-context metadata diary-text memory-text ttl-decorations-text)
+                        (with-context metadata ttl-decorations-text))))))
+      (values input input)))

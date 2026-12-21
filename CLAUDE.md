@@ -54,7 +54,8 @@ This is a Common Lisp ASDF system (`chatbot`) that assumes SBCL and Quicklisp. R
   - Persona preload is *synthetic conversation history*. The sources are `config.lisp`, system instructions, `compressed-memory.txt`/`memory.json`, and diary files from `CompressedDiary/` or `Diary/`. A persona may also attach a memory MCP server or ChromaDB (`utils/chromadb.lisp`).
   - Checkpoints are JSON (`conversation-persistence.lisp`, `checkpoint-schema.lisp`).
   - `conversation-compression.lisp` replaces old history with digest messages.
-  - Per-turn `:files` attachments and timestamp/model prompt decorations are transient and never stored in history.
+  - Per-turn `:files` attachments and retrieved diary/memory text are sent for one turn and never stored in history (`decorate-live-user-input`'s second value is the form that is stored).
+  - A Google persona with `handshake.md` opens compactly: a greeting sends only that file, and the tools are deferred behind `loadTools` until the model needs one (`defer-tools-p`, `google-payloads.lisp`; the state is read from history).
 
 ## Conventions
 

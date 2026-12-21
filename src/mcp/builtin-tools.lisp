@@ -239,6 +239,17 @@
                                                           (:description . "Vertical offset in raw HID units (-32767 to 32767); positive moves the pointer down. Start at 0.")))))
                       (:required . ("screenWidth" "screenHeight" "screenXOffset" "screenYOffset"))))))
 
+(defparameter +load-tools-tool-name+ "loadTools"
+  "Name of the tool that stands for the deferred ones.")
+
+(defun builtin-load-tools-tool (&optional tool-names)
+  "Returns the built-in loadTools tool definition, naming the deferred TOOL-NAMES."
+  `((:name . ,+load-tools-tool-name+)
+    (:description . ,(format nil "Makes your other tools callable. Call this first whenever a request needs one of them, then call that tool; never say you lack a tool listed here. Not needed for ordinary conversation. Tools: ~{~A~^, ~}."
+                             tool-names))
+    (:input-schema . ((:type . "object")
+                      (:properties . nil)))))
+
 (defun builtin-query-memory-tool ()
   "Returns the built-in queryMemory tool definition."
   '((:name . "queryMemory")
@@ -616,6 +627,9 @@
 
 (defun default-find-builtin-tool (bot tool-name)
   "Finds a built-in tool enabled for BOT by TOOL-NAME."
+  ;; not among the enabled tools: only a request that defers them declares it
+  (when (equal tool-name +load-tools-tool-name+)
+    (return-from default-find-builtin-tool (values :built-in (builtin-load-tools-tool))))
   (dolist (entry (default-get-all-builtin-tools bot))
     (let ((tool (cdr entry)))
       (when (string= (mcp-val :name tool) tool-name)

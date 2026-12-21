@@ -85,6 +85,13 @@ turn uses the full persona, as does a first message with a task, attachment,
 extra prompt instructions, or pending inbox messages. Omit `handshake.md` to
 use the normal request on every turn.
 
+A persona with `handshake.md` also starts with its tools deferred: requests
+declare only `queryMemory` and `loadTools`, whose description names the
+others. When the model calls `loadTools` (or any tool it was not yet given),
+the rest of that turn and every later one declare the full set. The state is
+read from the conversation's history; subordinates and planners always get
+the full set.
+
 ### Generating personas
 
 `random-persona-spec` samples (or accepts explicitly) persona traits: gender, verbosity, sarcasm, education, social class, region, era, temperament, humor, quirks, `:swearing` (0 "Oh Sugar!" … 5 "Son-of-a-goddam-fucking-bitch!") and `:flirting` (0 none, the default … 3 PG-13+). `generate-persona!` then asks an LLM for each section (one-shot prompted) and writes `~/.Personas/<Name>/system-instructions.md` and a minimal `config.lisp`. Fixed boundary text keeps every generated persona in character and within built-in guidelines.

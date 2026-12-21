@@ -55,6 +55,9 @@
 (define-builtin-tool "narcCalibrate" (bot arguments)
   (execute-narc-calibrate-tool bot arguments tool-name))
 
+(define-builtin-tool "loadTools" (bot arguments)
+  "Your tools are loaded. Call the one you need now.")
+
 (define-builtin-tool "queryMemory" (bot arguments)
   (execute-query-memory-tool bot arguments tool-name))
 

@@ -110,19 +110,13 @@
 
 (defun google-handshake-instruction (bot conversation input)
   "Return the persona's opt-in, standalone handshake prompt for an empty interactive chat."
-  (let ((path (chatbot-system-instruction-path bot)))
-    (when (and path (eq :google (chatbot-backend bot))
-               (not (chatbot-parent-name bot)) (not (chatbot-planner-p bot))
-               (null (conversation-messages conversation))
-               (null (conversation-interaction-id conversation))
-               (null (conversation-prompt-decorations conversation))
-               (persona-greeting? (chatbot-persona-name bot) input)
-               (notany #'transient-plan-system-instruction-paragraph-p
-                       (current-system-instruction-paragraphs bot)))
-      (let ((file (probe-file (merge-pathnames "handshake.md" path))))
-        (when file
-          (let ((text (string-trim '(#\Space #\Tab #\Return #\Newline) (uiop:read-file-string file))))
-            (when (plusp (length text)) text)))))))
+  (when (and (null (conversation-messages conversation))
+             (null (conversation-interaction-id conversation))
+             (null (conversation-prompt-decorations conversation))
+             (persona-greeting? (chatbot-persona-name bot) input)
+             (notany #'transient-plan-system-instruction-paragraph-p
+                     (current-system-instruction-paragraphs bot)))
+    (persona-handshake-text bot)))
 
 (defun google-request-state (bot input conversation file-attachments effective-model effective-generation-config
                               &key request-contents history-messages malformed-response-fallback-attempted-p cached-content-name bypass-cache-p)
@@ -133,14 +127,19 @@
          (recent-messages (recent-turns-messages current-messages))
          (persona-memory (conversation-persona-memory conversation))
          (persona-diary-entries (conversation-persona-diary-entries conversation))
-         (decorated (decorate-live-user-input bot input :effective-model effective-model
-                                              :conversation conversation :retrieve-p (not handshake)))
+         (decorations (multiple-value-list
+                       (decorate-live-user-input bot input :effective-model effective-model
+                                                 :conversation conversation :retrieve-p (not handshake))))
+         (decorated (first decorations))
+         (defer-tools-p (defer-tools-p bot (or history-messages current-messages)))
          (resolved-cached-content-name
            (and (not handshake) (not bypass-cache-p)
                 (or cached-content-name
                     (ensure-google-conversation-content-cache conversation
-                                                             :effective-model effective-model)))))
+                                                             :effective-model effective-model
+                                                             :defer-tools-p defer-tools-p)))))
     (list :input input
+          :defer-tools-p defer-tools-p
           :handshake-instruction handshake
           :file-attachments file-attachments
           :effective-model effective-model
@@ -149,7 +148,7 @@
           :cached-content-name resolved-cached-content-name
           :bypass-cache-p bypass-cache-p
           :history-messages (or history-messages
-                              (stateless-history-messages current-messages decorated))
+                              (stateless-history-messages current-messages (second decorations)))
           :request-contents (or request-contents
                                (when handshake (list (generate-content-live-user-message nil decorated nil)))
                                (build-generate-content-request-contents recent-messages
@@ -182,11 +181,11 @@
                 (when (getf effective-generation-config :top-p)
                   (cons "topP" (getf effective-generation-config :top-p))))))
 
-(defun google-request-payload-alist (bot request-contents effective-generation-config &key cached-content-name handshake-instruction)
+(defun google-request-payload-alist (bot request-contents effective-generation-config &key cached-content-name handshake-instruction defer-tools-p)
   "Returns the generateContent payload alist for BOT."
   (let* ((system-inst (or handshake-instruction (chatbot-system-instruction bot)))
          (gemini-tools (unless (or handshake-instruction cached-content-name)
-                         (generate-content-request-tools bot)))
+                         (generate-content-request-tools bot :defer-tools-p defer-tools-p)))
          (generation-config (google-generation-config-alist effective-generation-config)))
     (append (list (cons "contents" (coerce request-contents 'vector)))
             (when cached-content-name
@@ -265,6 +264,7 @@
      :effective-generation-config (getf state :effective-generation-config)
      :cached-content-name (getf state :cached-content-name)
      :bypass-cache-p (getf state :bypass-cache-p)
+     :defer-tools-p (getf state :defer-tools-p)
      :malformed-response-fallback-attempted-p
      (getf state :malformed-response-fallback-attempted-p))))
 
@@ -393,22 +393,28 @@ tool media in the earlier messages replaced by placeholders."
             (last history-messages fresh-count))))
 
 (defun google-tool-recursion-state (bot conversation outcome recursive-history recursion-messages)
-  "Returns the next Google request state after one tool-recursion round."
-  (google-request-state
-   bot
-   nil
-   conversation
-   (getf outcome :file-attachments)
-   (getf outcome :effective-model)
-   (getf outcome :effective-generation-config)
-   :request-contents (append (supersede-google-tool-media (getf outcome :request-contents)
-                                                          recursion-messages)
-                            (messages-without-turn-tags recursion-messages))
-   :history-messages (supersede-google-history-tool-media recursive-history recursion-messages)
-   :cached-content-name (getf outcome :cached-content-name)
-   :bypass-cache-p (getf outcome :bypass-cache-p)
-   :malformed-response-fallback-attempted-p
-   (getf outcome :malformed-response-fallback-attempted-p)))
+  "Returns the next Google request state after one tool-recursion round.
+When the round ended the deferral of tools, the cache without them is not used again: a new one
+replaces it, or, for a turn that had none, the request carries the tools itself."
+  (let* ((cached-content-name (getf outcome :cached-content-name))
+         (tools-loaded-p (and (getf outcome :defer-tools-p)
+                              (not (defer-tools-p bot recursive-history)))))
+    (google-request-state
+     bot
+     nil
+     conversation
+     (getf outcome :file-attachments)
+     (getf outcome :effective-model)
+     (getf outcome :effective-generation-config)
+     :request-contents (append (supersede-google-tool-media (getf outcome :request-contents)
+                                                            recursion-messages)
+                              (messages-without-turn-tags recursion-messages))
+     :history-messages (supersede-google-history-tool-media recursive-history recursion-messages)
+     :cached-content-name (unless tools-loaded-p cached-content-name)
+     :bypass-cache-p (or (getf outcome :bypass-cache-p)
+                         (and tools-loaded-p (null cached-content-name)))
+     :malformed-response-fallback-attempted-p
+     (getf outcome :malformed-response-fallback-attempted-p))))
 
 (defun continue-google-provider-tool-recursion (bot conversation outcome next-depth step)
   "Continues the Google turn loop after the model requested tool execution."
@@ -488,6 +494,7 @@ tool media in the earlier messages replaced by placeholders."
                                  (getf state :request-contents)
                                  (getf state :effective-generation-config)
                                  :handshake-instruction (getf state :handshake-instruction)
+                                 :defer-tools-p (getf state :defer-tools-p)
                                  :cached-content-name (getf state :cached-content-name))))
 
 (defun google-turn-request-details (bot state)

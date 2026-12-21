@@ -83,6 +83,7 @@
 (defun canonical-content-cache-fingerprint-value (value)
   "Returns a stable Lisp representation of VALUE suitable for cache fingerprinting."
   (cond
+    ((stringp value) value)             ; a string is a vector too, but not a JSON array
     ((hash-table-p value)
      (list :object
            (sort (let (entries)
@@ -110,13 +111,16 @@
            (mapcar #'canonical-content-cache-fingerprint-value value)))
     (t value)))
 
-(defun google-cacheable-prefix-descriptor (conversation &key effective-model)
+(defun google-cacheable-prefix-descriptor (conversation &key effective-model
+                                                        (defer-tools-p
+                                                         (defer-tools-p (conversation-chatbot conversation)
+                                                                        (conversation-messages conversation))))
   "Returns the explicit-cache descriptor for CONVERSATION, or NIL when caching should be skipped."
   (let* ((bot (conversation-chatbot conversation))
          (policy (chatbot-content-cache-policy bot))
          (prefix-contents (google-cacheable-prefix-contents conversation))
          (system-instruction (chatbot-system-instruction bot))
-         (gemini-tools (generate-content-request-tools bot))
+         (gemini-tools (generate-content-request-tools bot :defer-tools-p defer-tools-p))
          (estimated-tokens (google-cacheable-prefix-token-count conversation))
          (minimum-tokens (or (chatbot-content-cache-min-tokens bot)
                              *default-content-cache-min-tokens*)))
@@ -137,8 +141,10 @@
                                                  (system-instruction-text-parts system-instruction))))))
                        (when gemini-tools
                          (list (cons "tools" gemini-tools)))))
-             (fingerprint (prin1-to-string
-                           (canonical-content-cache-fingerprint-value body))))
+             ;; whole whatever the REPL's printer settings: a truncated key would match other prefixes
+             (fingerprint (let ((*print-length* nil) (*print-level* nil) (*print-pretty* nil))
+                            (prin1-to-string
+                             (canonical-content-cache-fingerprint-value body)))))
         (list :body body
               :fingerprint fingerprint
               :estimated-tokens estimated-tokens)))))
@@ -245,9 +251,10 @@
     (and expire-time
         (<= expire-time (get-universal-time)))))
 
-(defun create-google-content-cache (conversation &key effective-model)
-  "Creates one explicit Gemini cachedContents resource for CONVERSATION."
-  (let* ((descriptor (or (google-cacheable-prefix-descriptor conversation
+(defun create-google-content-cache (conversation &key effective-model descriptor)
+  "Creates one explicit Gemini cachedContents resource for CONVERSATION, from DESCRIPTOR when given."
+  (let* ((descriptor (or descriptor
+                         (google-cacheable-prefix-descriptor conversation
                                                              :effective-model effective-model)
                          (error "Conversation does not have an eligible reusable prefix to cache.")))
          (bot (conversation-chatbot conversation))
@@ -377,10 +384,18 @@ or as 403/PERMISSION_DENIED."
   (setf (conversation-cached-content-metadata conversation) nil)
   conversation)
 
-(defun ensure-google-conversation-content-cache (conversation &key effective-model)
+(defun deferred-tools-cache-key-p (key)
+  "Returns true when KEY is the fingerprint of a cached prefix whose tools were deferred."
+  (and key (search (format nil "~S" +load-tools-tool-name+) key) t))
+
+(defun ensure-google-conversation-content-cache (conversation &key effective-model
+                                                              (defer-tools-p
+                                                               (defer-tools-p (conversation-chatbot conversation)
+                                                                              (conversation-messages conversation))))
   "Returns CONVERSATION's explicit cached-content name, creating it when policy requires."
   (let* ((descriptor (google-cacheable-prefix-descriptor conversation
-                                                         :effective-model effective-model))
+                                                         :effective-model effective-model
+                                                         :defer-tools-p defer-tools-p))
          (existing-name (conversation-cached-content-name conversation))
          (existing-key (conversation-cached-content-key conversation))
          (existing-metadata (conversation-cached-content-metadata conversation)))
@@ -399,6 +414,9 @@ or as 403/PERMISSION_DENIED."
                                             (google-content-cache-model-resource-name existing-model)))))
            (if (and existing-name
                     model-match-p
+                    ;; a cache without the tools the model just loaded is no use, however new
+                    (eq (deferred-tools-cache-key-p existing-key)
+                        (deferred-tools-cache-key-p (getf descriptor :fingerprint)))
                     (not (google-content-cache-expired-p existing-metadata))
                     (< (conversation-turns-since-cache-reload conversation) 5))
                (progn
@@ -412,7 +430,8 @@ or as 403/PERMISSION_DENIED."
                    (clear-google-conversation-content-cache-state conversation))
                  (let* ((response (handler-case
                                       (create-google-content-cache conversation
-                                                                   :effective-model effective-model)
+                                                                   :effective-model effective-model
+                                                                   :descriptor descriptor)
                                     (error (condition)
                                       (unless (google-content-cache-create-rejected-p condition)
                                         (error condition))

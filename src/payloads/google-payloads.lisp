@@ -137,9 +137,53 @@ OpenAI-style tool call and tool result messages carried over from another backen
      (when current-user-message
        (list current-user-message)))))
 
-(defun generate-content-request-tools (chatbot)
-  "Builds the Google generateContent tools payload for CHATBOT from built-in and MCP tools."
-  (let ((mcp-tools (get-all-chatbot-tools chatbot)))
+(defun persona-handshake-text (bot)
+  "Returns the text of the nonblank handshake.md with which BOT's persona opts into a compact
+opening, or NIL. Subordinates and planners never have one."
+  (let ((path (chatbot-system-instruction-path bot)))
+    (when (and path (eq :google (chatbot-backend bot))
+               (not (chatbot-parent-name bot)) (not (chatbot-planner-p bot)))
+      (let ((file (probe-file (merge-pathnames "handshake.md" path))))
+        (when file
+          (let ((text (string-trim '(#\Space #\Tab #\Return #\Newline) (uiop:read-file-string file))))
+            (when (plusp (length text)) text)))))))
+
+(defparameter *undeferred-tool-names* '("queryMemory")
+  "Names of the tools declared from the start even while the others are deferred.")
+
+(defun message-uses-deferred-tool-p (message)
+  "Returns true when MESSAGE calls a tool other than those in *UNDEFERRED-TOOL-NAMES*."
+  (some (lambda (part)
+          (let ((call (cdr (assoc "functionCall" (sanitize-generate-content-part part) :test #'equal))))
+            (and call
+                 (not (member (cdr (assoc "name" call :test #'string=)) *undeferred-tool-names*
+                              :test #'equal)))))
+        (coerce (or (cdr (assoc "parts" message :test #'string=)) '()) 'list)))
+
+(defun defer-tools-p (bot messages)
+  "Returns true while BOT, whose persona has a compact opening, has not used a tool in MESSAGES.
+The state is read from history, so it survives checkpoints without a slot of its own."
+  (and (notany #'message-uses-deferred-tool-p messages)
+       (persona-handshake-text bot)
+       t))
+
+(defun deferred-chatbot-tools (tools)
+  "Returns the (source . tool) pairs to declare in place of TOOLS while they are deferred."
+  (flet ((undeferred-p (pair)
+           (member (mcp-val :name (cdr pair)) *undeferred-tool-names* :test #'equal)))
+    (let ((deferred (remove-if #'undeferred-p tools)))
+      (if deferred
+          (cons (cons :built-in
+                      (builtin-load-tools-tool
+                       (sort (mapcar (lambda (pair) (mcp-val :name (cdr pair))) deferred) #'string<)))
+                (remove-if-not #'undeferred-p tools))
+          tools))))
+
+(defun generate-content-request-tools (chatbot &key defer-tools-p)
+  "Builds the Google generateContent tools payload for CHATBOT from built-in and MCP tools.
+With DEFER-TOOLS-P, most of them are only named, in the description of loadTools."
+  (let* ((all-tools (get-all-chatbot-tools chatbot))
+         (mcp-tools (if defer-tools-p (deferred-chatbot-tools all-tools) all-tools)))
     (when mcp-tools
       (list `(("functionDeclarations" . ,(coerce
                                           (sort (mapcar (lambda (pair)

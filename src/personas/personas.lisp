@@ -514,8 +514,10 @@ Returns a plist: (:directory <directory-path-or-nil> :fallback-p <boolean>)."
     server))
 
 (defun attach-persona-memory-mcp-server (conversation persona-dir)
-  "Attaches a persona-scoped memory MCP server when PERSONA-DIR contains memory.json."
-  (let ((memory-json-path (persona-memory-json-path persona-dir)))
+  "Attaches a persona-scoped memory MCP server when PERSONA-DIR contains memory.json.
+DJOS cannot run one (it is a Node program); there, memory comes from ChromaDB alone."
+  (let ((memory-json-path #-djos (persona-memory-json-path persona-dir)
+                          #+djos (progn persona-dir nil)))
     (when memory-json-path
       (let* ((bot (conversation-chatbot conversation))
              (runtime-context (chatbot-runtime-context bot)))

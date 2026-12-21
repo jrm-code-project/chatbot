@@ -3,8 +3,9 @@
 
 (in-package "CHATBOT")
 
-(defvar *chroma-host* "localhost"
-  "The hostname of the ChromaDB server.")
+(defvar *chroma-host* #-djos "localhost" #+djos "10.0.2.2"
+  "The hostname of the ChromaDB server. DJOS runs none of its own: under QEMU's user network
+10.0.2.2 is the host, whose server it shares.")
 
 (defvar *chroma-port* 8411
   "The port of the ChromaDB server.")

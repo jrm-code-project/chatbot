@@ -956,6 +956,103 @@ FUNCTION receives the conversation and a thunk returning the captured URLs, olde
              (fiveam:is (full-request? "Hi Echo!"))))
       (uiop:delete-directory-tree directory :validate t))))
 
+;; Runs FUNCTION on a chat maker for a persona with a handshake.md, a function returning the decoded
+;; requests so far, oldest first, and one that queues the model's next tool call by name.
+(defun call-with-compact-persona (function)
+  (let* ((directory (merge-pathnames (format nil "google-compact-~A/" (gensym))
+                                     (uiop:default-temporary-directory)))
+         (full (merge-pathnames "system-instructions.md" directory))
+         (*minions-data-directory* directory)
+         (*texttospeech-enabled-p* nil)
+         (*fact-cards-enabled-p* nil)
+         (requests nil)
+         (calls nil)
+         (context (make-runtime-context
+                   :gemini-api-key-function (lambda () "mock-key")
+                   :http-get-function (lambda (&rest args) (declare (ignore args)) (error "Offline"))
+                   :http-delete-function (lambda (&rest args) (declare (ignore args)) (values "" 204))
+                   :http-post-function
+                   (lambda (url &rest args)
+                     (push (decode-test-json (getf args :content)) requests)
+                     (values (cond ((search "/cachedContents" url)
+                                    (format nil "{\"name\":\"cachedContents/~D\",\"ttl\":\"3600s\"}" (length requests)))
+                                   (calls
+                                    (format nil "{\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":{\"name\":\"~A\",\"args\":{}}}]}}]}"
+                                            (pop calls)))
+                                   (t "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Here!\"}]}}]}"))
+                             200)))))
+    (ensure-directories-exist directory)
+    (unwind-protect
+         (progn
+           (with-open-file (out (merge-pathnames "handshake.md" directory) :direction :output)
+             (write-line "Greet as Echo" out))
+           (funcall function
+                    (lambda (policy)
+                      (new-chat :backend :google :persona-name "Echo" :runtime-context context
+                                :system-instruction-path full :system-instruction "Full persona"
+                                :content-cache-policy policy :content-cache-min-tokens 1))
+                    (lambda () (reverse requests))
+                    (lambda (name) (setf calls (append calls (list name))))))
+      (uiop:delete-directory-tree directory :validate t))))
+
+(defun declared-tool-names (request)
+  (google-tool-names (google-payload-tools request)))
+
+(fiveam:test test-google-compact-persona-defers-tools-until-needed
+  (call-with-compact-persona
+   (lambda (fresh requests call-next)
+     (let ((conv (funcall fresh :auto)))
+       (chat "Tell me a story" :conversation conv)
+       ;; the cached prefix has the persona, but only these two tools
+       (fiveam:is (equal '("loadTools" "queryMemory") (declared-tool-names (first (funcall requests)))))
+       (chat "Another" :conversation conv)
+       (fiveam:is (= 3 (length (funcall requests))))
+       (funcall call-next "loadTools")
+       (chat "List your workers" :conversation conv)
+       ;; the call, a new cache with every tool, and the answer from that cache
+       (let ((later (nthcdr 3 (funcall requests))))
+         (fiveam:is (= 3 (length later)))
+         (fiveam:is (equal "cachedContents/1" (json-object-field (first later) :cached-content)))
+         (fiveam:is (member "listWorkers" (declared-tool-names (second later)) :test #'string=))
+         (fiveam:is-false (member "loadTools" (declared-tool-names (second later)) :test #'string=))
+         (fiveam:is (equal "cachedContents/5" (json-object-field (third later) :cached-content))))
+       ;; and they stay loaded
+       (chat "Thanks" :conversation conv)
+       (fiveam:is (= 7 (length (funcall requests))))
+       (fiveam:is (equal "cachedContents/5"
+                         (json-object-field (car (last (funcall requests))) :cached-content)))))))
+
+(fiveam:test test-google-compact-persona-defers-tools-without-a-cache
+  (call-with-compact-persona
+   (lambda (fresh requests call-next)
+     (let ((conv (funcall fresh :off)))
+       (funcall call-next "queryMemory")
+       (chat "Remember me?" :conversation conv)
+       (dolist (request (funcall requests))
+         (fiveam:is (equal '("loadTools" "queryMemory") (declared-tool-names request))))
+       (funcall call-next "loadTools")
+       (chat "List your workers" :conversation conv)
+       (fiveam:is (= 4 (length (funcall requests))))
+       (fiveam:is (member "listWorkers" (declared-tool-names (fourth (funcall requests))) :test #'string=))))))
+
+(fiveam:test test-google-retrieved-context-is-sent-for-one-turn-only
+  (let ((original #'get-relevant-diary-entries-text))
+    (unwind-protect
+         (progn
+           (setf (fdefinition 'get-relevant-diary-entries-text)
+                 (lambda (persona query) (declare (ignore persona)) (format nil "Diary about ~A" query)))
+           (call-with-compact-persona
+            (lambda (fresh requests call-next)
+              (declare (ignore call-next))
+              (let ((conv (funcall fresh :off)))
+                (chat "cats" :conversation conv)
+                (chat "dogs" :conversation conv)
+                (destructuring-bind (first second) (funcall requests)
+                  (fiveam:is (search "Diary about cats" (first (google-payload-texts first))))
+                  (fiveam:is (string= "cats" (first (google-payload-texts second))))
+                  (fiveam:is (search "Diary about dogs" (third (google-payload-texts second)))))))))
+      (setf (fdefinition 'get-relevant-diary-entries-text) original))))
+
 (fiveam:test test-google-persona-handshake-matches-whole-greetings
   (fiveam:is-true (persona-greeting? "Echo" "hi, ECHO!"))
   (fiveam:is-true (persona-greeting? "Echo" "Are you there?"))
