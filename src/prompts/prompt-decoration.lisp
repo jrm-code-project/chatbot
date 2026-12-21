@@ -366,15 +366,15 @@ transient prompt decoration lasting +CHAT-EXTRA-PROMPT-DECORATION-TTL+ turns."
     (setf (conversation-prompt-decorations conversation) new-decorations)
     new-conv))
 
-(defun decorate-live-user-input (chatbot input &key effective-model (conversation nil))
-  "Decorates string INPUT with transient prompt prefixes and relevant diary entries/memories requested by CHATBOT."
+(defun decorate-live-user-input (chatbot input &key effective-model conversation (retrieve-p t))
+  "Decorates INPUT with transient prompt metadata and, when RETRIEVE-P, relevant diary entries and memories."
   (if (and chatbot
            (stringp input))
       (if (search "=== Dynamic Context ===" input)
           input
           (let* ((parts nil)
                  (persona (chatbot-persona-name chatbot))
-                 (rag-p (memory-rag-supported? chatbot))
+                 (rag-p (and retrieve-p (memory-rag-supported? chatbot)))
                  (diary-text (and persona rag-p (get-relevant-diary-entries-text persona input)))
                  (memory-text (and persona rag-p (get-relevant-memories-text persona input)))
                  (ttl-decorations-text (when conversation (get-active-prompt-decorations-text conversation))))

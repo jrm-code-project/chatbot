@@ -96,20 +96,52 @@
                    :recursion-depth recursion-depth
                    :bypass-cache-p t))))
 
+(defun persona-greeting? (name input)
+  "Match a whole greeting, optionally addressed to NAME, never a greeting followed by a task."
+  (and (stringp name) (plusp (length name)) (stringp input)
+       (let ((text (string-trim '(#\Space #\Tab #\Return #\Newline #\! #\? #\.) input))
+             (salutation "hi|hello|hey|hiya|yo|good (?:morning|afternoon|evening)")
+             (address (cl-ppcre:quote-meta-chars name)))
+         (or (member text '("you there" "are you there") :test #'string-equal)
+             (cl-ppcre:scan
+              (format nil "(?i)\\A(?:(?:~A)(?:[, ]+(?:there|~A))?|~A)(?:[, ]+(?:are )?you there)?\\z"
+                      salutation address address)
+              text)))))
+
+(defun google-handshake-instruction (bot conversation input)
+  "Return the persona's opt-in, standalone handshake prompt for an empty interactive chat."
+  (let ((path (chatbot-system-instruction-path bot)))
+    (when (and path (eq :google (chatbot-backend bot))
+               (not (chatbot-parent-name bot)) (not (chatbot-planner-p bot))
+               (null (conversation-messages conversation))
+               (null (conversation-interaction-id conversation))
+               (null (conversation-prompt-decorations conversation))
+               (persona-greeting? (chatbot-persona-name bot) input)
+               (notany #'transient-plan-system-instruction-paragraph-p
+                       (current-system-instruction-paragraphs bot)))
+      (let ((file (probe-file (merge-pathnames "handshake.md" path))))
+        (when file
+          (let ((text (string-trim '(#\Space #\Tab #\Return #\Newline) (uiop:read-file-string file))))
+            (when (plusp (length text)) text)))))))
+
 (defun google-request-state (bot input conversation file-attachments effective-model effective-generation-config
                               &key request-contents history-messages malformed-response-fallback-attempted-p cached-content-name bypass-cache-p)
   "Builds the provider-runner state for a Google generateContent turn."
-  (let* ((current-messages (conversation-messages conversation))
+  (let* ((handshake (unless (or file-attachments request-contents history-messages cached-content-name)
+                      (google-handshake-instruction bot conversation input)))
+         (current-messages (conversation-messages conversation))
          (recent-messages (recent-turns-messages current-messages))
          (persona-memory (conversation-persona-memory conversation))
          (persona-diary-entries (conversation-persona-diary-entries conversation))
-         (decorated (decorate-live-user-input bot input :effective-model effective-model :conversation conversation))
+         (decorated (decorate-live-user-input bot input :effective-model effective-model
+                                              :conversation conversation :retrieve-p (not handshake)))
          (resolved-cached-content-name
-           (and (not bypass-cache-p)
+           (and (not handshake) (not bypass-cache-p)
                 (or cached-content-name
                     (ensure-google-conversation-content-cache conversation
                                                              :effective-model effective-model)))))
     (list :input input
+          :handshake-instruction handshake
           :file-attachments file-attachments
           :effective-model effective-model
           :effective-generation-config effective-generation-config
@@ -119,6 +151,7 @@
           :history-messages (or history-messages
                               (stateless-history-messages current-messages decorated))
           :request-contents (or request-contents
+                               (when handshake (list (generate-content-live-user-message nil decorated nil)))
                                (build-generate-content-request-contents recent-messages
                                                                         decorated
                                                                         :chatbot bot
@@ -149,10 +182,11 @@
                 (when (getf effective-generation-config :top-p)
                   (cons "topP" (getf effective-generation-config :top-p))))))
 
-(defun google-request-payload-alist (bot request-contents effective-generation-config &key cached-content-name)
+(defun google-request-payload-alist (bot request-contents effective-generation-config &key cached-content-name handshake-instruction)
   "Returns the generateContent payload alist for BOT."
-  (let* ((system-inst (chatbot-system-instruction bot))
-         (gemini-tools (generate-content-request-tools bot))
+  (let* ((system-inst (or handshake-instruction (chatbot-system-instruction bot)))
+         (gemini-tools (unless (or handshake-instruction cached-content-name)
+                         (generate-content-request-tools bot)))
          (generation-config (google-generation-config-alist effective-generation-config)))
     (append (list (cons "contents" (coerce request-contents 'vector)))
             (when cached-content-name
@@ -162,8 +196,7 @@
               (list (cons "systemInstruction"
                          (list (cons "parts"
                                      (system-instruction-text-parts system-inst))))))
-            (when (and gemini-tools
-                       (null cached-content-name))
+            (when gemini-tools
               (list (cons "tools" gemini-tools)))
             (when generation-config
               (list (cons "generationConfig" generation-config))))))
@@ -426,6 +459,8 @@ tool media in the earlier messages replaced by placeholders."
             (not (google-model-override-active-p bot (getf state :effective-model)))
             (malformed-response-stop-reason-p finish-reason))
        (make-provider-turn-retry-outcome :reason :malformed-response))
+      ((and fn-call (getf state :handshake-instruction))
+       (error "Unexpected tool call during a text-only handshake."))
       (fn-call
        (google-tool-call-outcome state fn-call thought-signature))
       ((google-final-text-retryable-p bot state final-text)
@@ -452,6 +487,7 @@ tool media in the earlier messages replaced by placeholders."
    (google-request-payload-alist bot
                                  (getf state :request-contents)
                                  (getf state :effective-generation-config)
+                                 :handshake-instruction (getf state :handshake-instruction)
                                  :cached-content-name (getf state :cached-content-name))))
 
 (defun google-turn-request-details (bot state)
@@ -535,13 +571,14 @@ tool media in the earlier messages replaced by placeholders."
               bot conversation outcome next-depth step))
            :finalize-turn
            (lambda (state outcome)
-             (finish-stateless-text-turn (getf state :history-messages)
-                                        "model"
-                                        (provider-turn-outcome-text outcome)
-                                        :callback callback
-                                        :usage (provider-turn-outcome-usage outcome)
-                                        :thought-text (provider-turn-outcome-thought-text outcome)
-                                        :interaction-id (conversation-interaction-id conversation)))
+             (append (when (getf state :handshake-instruction) (list :handshake-p t))
+                     (finish-stateless-text-turn (getf state :history-messages)
+                                                 "model"
+                                                 (provider-turn-outcome-text outcome)
+                                                 :callback callback
+                                                 :usage (provider-turn-outcome-usage outcome)
+                                                 :thought-text (provider-turn-outcome-thought-text outcome)
+                                                 :interaction-id (conversation-interaction-id conversation))))
            :error-handler
            (lambda (state condition current-depth)
              (if (and (getf state :cached-content-name)

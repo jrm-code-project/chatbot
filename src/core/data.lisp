@@ -679,11 +679,13 @@ continue to operate on full history.")
 preserving any untagged (e.g. compressed-digest) messages in their original
 position. A no-op when MESSAGES already contains at most MAX-TURNS timestamped
 turns."
-  (let* ((turns (partition-messages-into-turns messages))
+  (let* ((effective-messages (backfill-message-turn-timestamps messages))
+         (turns (partition-messages-into-turns effective-messages))
          (timestamped-turn-timestamps (remove nil (mapcar #'turn-timestamp turns)))
          (kept-timestamps (last timestamped-turn-timestamps max-turns)))
     (loop for a-turn in turns
           when (or (null (turn-timestamp a-turn))
+                   (some #'state-digest-message-p (turn-messages a-turn))
                    (member (turn-timestamp a-turn) kept-timestamps :test #'=))
             append (turn-messages a-turn))))
 

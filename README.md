@@ -72,6 +72,19 @@ With the Google `generateContent` backend, `narcPeek` screenshots are sent to th
 
 This file contains the plain text Markdown instructions that tell the AI who it is and how to behave.
 
+### `handshake.md` (optional, Google `generateContent`)
+
+For a short first greeting such as `Hey, you there?` or `Hi MyPersona!`, a
+nonblank `handshake.md` beside the system instructions **replaces** them for
+that reply only. Keep it self-contained: include the persona's name, voice,
+and any boundaries that must apply even during a greeting.
+
+The greeting skips tools, the full prompt cache, diary and memory retrieval,
+and background fact-card generation. Both messages stay in history. The next
+turn uses the full persona, as does a first message with a task, attachment,
+extra prompt instructions, or pending inbox messages. Omit `handshake.md` to
+use the normal request on every turn.
+
 ### Generating personas
 
 `random-persona-spec` samples (or accepts explicitly) persona traits: gender, verbosity, sarcasm, education, social class, region, era, temperament, humor, quirks, `:swearing` (0 "Oh Sugar!" … 5 "Son-of-a-goddam-fucking-bitch!") and `:flirting` (0 none, the default … 3 PG-13+). `generate-persona!` then asks an LLM for each section (one-shot prompted) and writes `~/.Personas/<Name>/system-instructions.md` and a minimal `config.lisp`. Fixed boundary text keeps every generated persona in character and within built-in guidelines.
