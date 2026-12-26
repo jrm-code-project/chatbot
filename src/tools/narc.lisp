@@ -21,19 +21,47 @@ runs Windows OCR, and returns the transcribed text as a string."
      :output s
      :error-output nil)))
 
+(defparameter *narc-usb-id* "0fd9:009b"
+  "USB vendor and product of the Elgato 4K X capture card that shows the Narc's screen, by which
+DJOS asks the PC it runs on for it.")
+
+(defparameter *narc-djos-image-path* #p"/tmp/narc_snap.jpg"
+  "JPEG written by a capture on DJOS, whose /tmp/ is in memory.")
+
+(defparameter *narc-capture-width* 1920
+  "Width of the image returned by narcPeek.")
+
+(defparameter *narc-capture-height* 1080
+  "Height of the image returned by narcPeek.")
+
+(defgeneric capture-narc-frame! (platform)
+  (:documentation "Captures the Narc's current screen into a JPEG file, by the means of PLATFORM, and returns its pathname.")
+  (:method ((platform (eql :windows)))
+    "Triggers PotPlayer, which must be showing the capture card, to snap the current frame into a new file."
+    (let ((output
+            (string-trim
+             '(#\Space #\Tab #\Newline #\Return)
+             (with-output-to-string (s)
+               (uiop:run-program
+                (list "powershell" "-NoProfile" "-ExecutionPolicy" "Bypass"
+                      "-File" (uiop:native-namestring *narc-grab-script*))
+                :output s
+                :error-output nil)))))
+      (pathname output)))
+  (:method ((platform (eql :djos)))
+    "Reads the capture card itself with DJOS's driver, which no program on the PC may be using meanwhile."
+    (handler-case
+        (progn (write-djos-camera-frame! *narc-djos-image-path* *narc-usb-id*
+                                         *narc-capture-width* *narc-capture-height*)
+               *narc-djos-image-path*)
+      (error (condition)
+        (error "~A ~A" condition
+               "The PC that runs DJOS must have the capture card plugged in, shared (share-usb.ps1) and not open in PotPlayer or another program.")))))
+
 (defun narc-capture-image-path ()
-  "Triggers PotPlayer to snap the current Narc frame and returns
+  "Captures the current Narc frame by the means of CAPTURE-PLATFORM and returns
 the absolute pathname to the newly captured JPEG file."
-  (let ((output
-          (string-trim
-           '(#\Space #\Tab #\Newline #\Return)
-           (with-output-to-string (s)
-             (uiop:run-program
-              (list "powershell" "-NoProfile" "-ExecutionPolicy" "Bypass"
-                    "-File" (uiop:native-namestring *narc-grab-script*))
-              :output s
-              :error-output nil)))))
-    (pathname output)))
+  (capture-narc-frame! (capture-platform)))
 
 (defun narc-peek-ocr (&optional prompt)
   "Peeks at the Narc screen.
@@ -48,9 +76,19 @@ directly to V for analysis."
         ;; Call your conversational REPL function here:
         (chat prompt :extra screen-text))))
 
+(defgeneric narc-capture-available? (platform)
+  (:documentation "Returns true when PLATFORM has the means to capture the Narc's screen.")
+  (:method ((platform (eql :windows)))
+    "The PotPlayer frame capture script exists on this machine."
+    (and (probe-file *narc-grab-script*) t))
+  (:method ((platform (eql :djos)))
+    "DJOS is recent enough to have a camera driver."
+    (let ((snapshot (and (find-package "DJOS-SYSTEM") (find-symbol "CAMERA-SNAPSHOT" "DJOS-SYSTEM"))))
+      (and snapshot (fboundp snapshot) t))))
+
 (defun narc-available-p ()
-  "True when the Narc frame capture script exists on this machine."
-  (and (probe-file *narc-grab-script*) t))
+  "True when this machine has the means to capture the Narc's screen."
+  (narc-capture-available? (capture-platform)))
 
 (defun narc-peek-frame ()
   "Captures a raw JPEG of the Narc and returns it as a tool media result
@@ -434,9 +472,6 @@ Held state lives here because the firmware's P:/R: commands do not hold keys on 
 
 (defparameter *narc-screen-height* 1080
   "Narc screen height in pixels; the firmware's A: command scales Y against this height.")
-
-(defparameter *narc-capture-width* 1920
-  "Width of the image returned by narcPeek.")
 
 (defparameter *narc-capture-content-x-offset* 96
   "Left edge of the Narc screen content in the narcPeek capture.")

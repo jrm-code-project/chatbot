@@ -16,14 +16,22 @@
                        (user-homedir-pathname)))
   "Temporary JPEG written by the Facecam capture. DJOS's /tmp/ is in memory.")
 
-(defun facecam-platform ()
-  "Returns how this Lisp reaches the camera: :DJOS for DJOS's own driver, else :DIRECTSHOW."
-  (if (member :djos *features*) :djos :directshow))
+(defun capture-platform ()
+  "Returns how this Lisp reaches the PC's cameras and capture card: :DJOS for DJOS's own driver, else :WINDOWS."
+  (if (member :djos *features*) :djos :windows))
+
+(defun write-djos-camera-frame! (path usb-id width height)
+  "Writes to PATH a JPEG of WIDTH by HEIGHT from the video device USB-ID, a vendor and product. DJOS only.
+DJOS's driver borrows the device over USB/IP from the PC under QEMU or Hyper-V, and gives it back."
+  (let ((octets (uiop:symbol-call "DJOS-SYSTEM" "CAMERA-SNAPSHOT" :name usb-id :width width :height height)))
+    (with-open-file (stream path :direction :output :if-exists :supersede
+                                 :element-type '(unsigned-byte 8))
+      (write-sequence octets stream))))
 
 (defgeneric write-facecam-frame! (platform path &key width height quality)
   (:documentation "Writes one camera frame of WIDTH by HEIGHT to PATH as a JPEG, by the means of PLATFORM.
 QUALITY is ffmpeg's JPEG q:v. Returns NIL, or a diagnostic string if there is no frame.")
-  (:method ((platform (eql :directshow)) path &key width height quality)
+  (:method ((platform (eql :windows)) path &key width height quality)
     "Runs ffmpeg synchronously, without console input."
     (multiple-value-bind (output error-output exit-code)
         (uiop:run-program
@@ -37,22 +45,17 @@ QUALITY is ffmpeg's JPEG q:v. Returns NIL, or a diagnostic string if there is no
       (unless (eql exit-code 0)
         (format nil "Facecam capture failed (exit code ~A): ~A" exit-code error-output))))
   (:method ((platform (eql :djos)) path &key width height quality)
-    "Borrows the camera from the PC under QEMU or Hyper-V, over USB/IP, and gives it back.
-The camera compresses its frames itself, so QUALITY does not apply."
+    "Uses DJOS's driver. The camera compresses its frames itself, so QUALITY does not apply."
     (declare (ignore quality))
     (handler-case
-        (let ((octets (uiop:symbol-call "DJOS-SYSTEM" "CAMERA-SNAPSHOT"
-                                        :name *facecam-usb-id* :width width :height height)))
-          (with-open-file (stream path :direction :output :if-exists :supersede
-                                       :element-type '(unsigned-byte 8))
-            (write-sequence octets stream))
-          nil)
+        (progn (write-djos-camera-frame! path *facecam-usb-id* width height)
+               nil)
       (error (condition)
         (format nil "Facecam capture failed: ~A ~A" condition
                 "The PC that runs DJOS must have the camera plugged in and shared (share-usb.ps1).")))))
 
 (defun capture-facecam-frame (&key (width 1280) (height 720) (quality 3))
-  "Synchronously captures one camera frame as a JPEG, by the means of FACECAM-PLATFORM.
+  "Synchronously captures one camera frame as a JPEG, by the means of CAPTURE-PLATFORM.
 Returns the JPEG pathname on success, or NIL and a diagnostic string on failure.
 WIDTH and HEIGHT specify the capture resolution; QUALITY is ffmpeg's JPEG q:v."
   (check-type width (integer 1 *))
@@ -62,7 +65,7 @@ WIDTH and HEIGHT specify the capture resolution; QUALITY is ffmpeg's JPEG q:v."
       (progn
         (ensure-directories-exist *facecam-temp-path*)
         (uiop:delete-file-if-exists *facecam-temp-path*)
-        (let ((diagnostic (write-facecam-frame! (facecam-platform) *facecam-temp-path*
+        (let ((diagnostic (write-facecam-frame! (capture-platform) *facecam-temp-path*
                                                 :width width :height height :quality quality)))
           (if (and (null diagnostic)
                    (probe-file *facecam-temp-path*)

@@ -146,6 +146,70 @@
                                                 "bossPeek" (empty-json-object))))))
         (setf (symbol-function 'uiop:run-program) original-run-program)))))
 
+(fiveam:test test-narc-peek-under-windows
+  "On Windows narcPeek runs the PotPlayer script and returns the file it names, and is offered only if the script is there."
+  (uiop:with-temporary-file (:pathname path :type "jpg")
+    (uiop:with-temporary-file (:pathname script :type "ps1")
+      (let ((*features* (remove :djos *features*))
+            (*narc-grab-script* script)
+            (original-run-program (symbol-function 'uiop:run-program)))
+        (with-open-file (stream path :direction :output :if-exists :supersede :element-type '(unsigned-byte 8))
+          (write-sequence #(255 216 255 217) stream))
+        (unwind-protect
+             (progn
+               (setf (symbol-function 'uiop:run-program)
+                     (lambda (command &key output error-output)
+                       (declare (ignore error-output))
+                       (fiveam:is (equal (list "powershell" "-NoProfile" "-ExecutionPolicy" "Bypass"
+                                               "-File" (uiop:native-namestring script))
+                                         command))
+                       (format output "~A~%" (uiop:native-namestring path))))
+               (fiveam:is (narc-available-p))
+               (let ((media (execute-chatbot-tool-by-name (make-instance 'chatbot)
+                                                          "narcPeek" (empty-json-object))))
+                 (fiveam:is (string= "image/jpeg" (tool-media-result-mime-type media)))
+                 (fiveam:is (string= "/9j/2Q==" (tool-media-result-base64-data media)))))
+          (setf (symbol-function 'uiop:run-program) original-run-program))
+        (let ((*narc-grab-script* (merge-pathnames "no-such-script.ps1" script)))
+          (fiveam:is (not (narc-available-p))))))))
+
+(fiveam:test test-narc-peek-under-djos
+  "On DJOS narcPeek asks DJOS's camera driver for the capture card, at the size narcClick reckons in, and runs no
+program; it is offered to the model even though the PotPlayer script is not there."
+  (uiop:with-temporary-file (:pathname path :type "jpg")
+    (let ((*narc-djos-image-path* path)
+          (*narc-grab-script* (merge-pathnames "no-such-script.ps1" path))
+          (original-run-program (symbol-function 'uiop:run-program)))
+      (unwind-protect
+           (progn
+             (setf (symbol-function 'uiop:run-program)
+                   (lambda (&rest arguments)
+                     (declare (ignore arguments))
+                     (error "DJOS has no PowerShell")))
+             (call-with-djos-camera
+              (lambda (&rest arguments)
+                (fiveam:is (equal '(:name "0fd9:009b" :width 1920 :height 1080) arguments))
+                (coerce #(255 216 255 217) '(vector (unsigned-byte 8))))
+              (lambda ()
+                (fiveam:is (narc-available-p))
+                (let ((media (execute-chatbot-tool-by-name (make-instance 'chatbot)
+                                                           "narcPeek" (empty-json-object))))
+                  (fiveam:is (string= "image/jpeg" (tool-media-result-mime-type media)))
+                  (fiveam:is (string= "/9j/2Q==" (tool-media-result-base64-data media))))))
+             (call-with-djos-camera
+              (lambda (&rest arguments)
+                (declare (ignore arguments))
+                (error "USB/IP: the host did not hand over 4-2: it is in use."))
+              (lambda ()
+                (handler-case
+                    (progn (execute-chatbot-tool-by-name (make-instance 'chatbot) "narcPeek" (empty-json-object))
+                           (fiveam:fail "narcPeek returned without a picture"))
+                  (mcp-tool-execution-error (condition)
+                    (let ((text (princ-to-string condition)))
+                      (fiveam:is (not (null (search "it is in use" text))))
+                      (fiveam:is (not (null (search "PotPlayer" text))))))))))
+        (setf (symbol-function 'uiop:run-program) original-run-program)))))
+
 (fiveam:test test-media-tool-result-is-returned-natively-per-backend
   (let ((media (make-tool-media-result :mime-type "image/jpeg"
                                        :base64-data "QUJD"

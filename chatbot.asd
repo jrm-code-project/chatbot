@@ -97,7 +97,7 @@
      (:file "prompt-tools"       :pathname "tools/prompt-tools" :depends-on ("package" "vars" "chat" "attachment-paths"))
      (:file "screenshot-tools"   :pathname "tools/screenshot-tools" :depends-on ("package" "attachment-paths" "chat"))
      (:file "facecam"            :pathname "tools/facecam" :depends-on ("package"))
-     (:file "narc"               :pathname "tools/narc" :depends-on ("package" "attachment-paths" "chat"))
+     (:file "narc"               :pathname "tools/narc" :depends-on ("package" "attachment-paths" "chat" "facecam"))
      (:file "news-tools"         :pathname "tools/news-tools" :depends-on ("package" "chat"))))))
 
 (defsystem "chatbot/tests"

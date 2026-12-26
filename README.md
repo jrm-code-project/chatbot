@@ -66,6 +66,8 @@ Optional `:enable-narc-type t` enables the built-in `narcType` tool, which types
 
 The sender requires the matching `code.py` installed on the V-Bridge. It waits for the bridge to finish each command and pauses for `delayMs` after each acknowledgement. Firmware that reports the `PACED` capability in its handshake holds each key down for 8 ms and then waits 8 ms after release; with that firmware, the sender merges adjacent typing commands into 24-character batches. With older firmware, it sends each character separately (`*narc-type-chunk-size*` is 1). An acknowledgement confirms that the bridge sent the HID reports, not that the target application received them; failed or unacknowledged commands are not retried automatically.
 
+`narcPeek` captures the Narc's screen from the PC's capture card (Elgato 4K X), 1920x1080. On Windows it runs `*narc-grab-script*`, which has PotPlayer save the frame it is showing. On DJOS (`:djos` in `*features*`) it reads the card itself with DJOS's driver; there the PC must share the card (DJOS's `go-qemu.ps1`, `go-hyperv.ps1` or `-LendUsb`), and no Windows program, PotPlayer included, may have it open.
+
 With the Google `generateContent` backend, `narcPeek` screenshots are sent to the model as images. When a new `narcPeek` result arrives, earlier `narcPeek` images in the conversation history are replaced with the text `[narcPeek image]`, so only the latest screenshot stays in context (see `*superseded-tool-media-names*` in `src/backends/backend-google.lisp`). OpenAI-compatible backends store only a text placeholder for images. Gemini Interactions keeps tool results on the server, so earlier images there cannot be removed.
 
 ### `system-instructions.md`
