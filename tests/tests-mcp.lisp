@@ -55,6 +55,7 @@
   (uiop:with-temporary-file (:pathname path :type "jpg")
     (let ((*facecam-temp-path* path)
           (*facecam-device-name* "Test Facecam")
+          (*features* (remove :djos *features*))
           (original-run-program (symbol-function 'uiop:run-program)))
       (unwind-protect
            (progn
@@ -95,6 +96,54 @@
              (multiple-value-bind (result diagnostic) (capture-facecam-frame)
                (fiveam:is (null result))
                (fiveam:is (not (null (search "ffmpeg not found" diagnostic))))))
+        (setf (symbol-function 'uiop:run-program) original-run-program)))))
+
+(defun call-with-djos-camera (snapshot thunk)
+  "Calls THUNK as if on DJOS, with SNAPSHOT for its CAMERA-SNAPSHOT, whether or not this Lisp is DJOS."
+  (let* ((present (find-package "DJOS-SYSTEM"))
+         (package (or present (make-package "DJOS-SYSTEM" :use '())))
+         (symbol (intern "CAMERA-SNAPSHOT" package))
+         (original (and (fboundp symbol) (symbol-function symbol)))
+         (*features* (adjoin :djos *features*)))
+    (unwind-protect
+         (progn (setf (symbol-function symbol) snapshot)
+                (funcall thunk))
+      (if original (setf (symbol-function symbol) original) (fmakunbound symbol))
+      (unless present (delete-package package)))))
+
+(fiveam:test test-facecam-capture-under-djos
+  "On DJOS bossPeek asks DJOS's camera driver for the camera by its USB ID, and runs no program."
+  (uiop:with-temporary-file (:pathname path :type "jpg")
+    (let ((*facecam-temp-path* path)
+          (original-run-program (symbol-function 'uiop:run-program)))
+      (unwind-protect
+           (progn
+             (setf (symbol-function 'uiop:run-program)
+                   (lambda (&rest arguments)
+                     (declare (ignore arguments))
+                     (error "DJOS has no ffmpeg")))
+             (call-with-djos-camera
+              (lambda (&rest arguments)
+                (fiveam:is (equal '(:name "0fd9:0094" :width 1280 :height 720) arguments))
+                (coerce #(255 216 255 217) '(vector (unsigned-byte 8))))
+              (lambda ()
+                (fiveam:is (equal path (capture-facecam-frame)))
+                (let ((media (execute-chatbot-tool-by-name (make-instance 'chatbot)
+                                                           "bossPeek" (empty-json-object))))
+                  (fiveam:is (string= "image/jpeg" (tool-media-result-mime-type media)))
+                  (fiveam:is (string= "/9j/2Q==" (tool-media-result-base64-data media))))))
+             (call-with-djos-camera
+              (lambda (&rest arguments)
+                (declare (ignore arguments))
+                (error "TCP connection to 10.0.2.2:3240 refused."))
+              (lambda ()
+                (multiple-value-bind (result diagnostic) (capture-facecam-frame)
+                  (fiveam:is (null result))
+                  (fiveam:is (not (null (search "3240 refused" diagnostic))))
+                  (fiveam:is (not (null (search "share-usb.ps1" diagnostic)))))
+                (fiveam:signals mcp-tool-execution-error
+                  (execute-chatbot-tool-by-name (make-instance 'chatbot)
+                                                "bossPeek" (empty-json-object))))))
         (setf (symbol-function 'uiop:run-program) original-run-program)))))
 
 (fiveam:test test-media-tool-result-is-returned-natively-per-backend
