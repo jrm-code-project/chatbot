@@ -585,6 +585,9 @@
                       :test #'string=))
     (fiveam:is (member "powershell"
                       (google-tool-names google-tools)
+                      :test #'string=))
+    (fiveam:is (member "python"
+                      (google-tool-names google-tools)
                       :test #'string=))))
 
 (fiveam:test test-payload-builders-include-web-grounding-tools-when-enabled

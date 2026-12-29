@@ -3050,6 +3050,38 @@ New Line 3")))
       (fiveam:is-true (search "no-such-file' because" result))
       (fiveam:is-false (find (code-char 27) result)))))
 
+(defun run-test-python-tool (args &key (enabled-p t))
+  "Runs the python tool on ARGS with a chatbot whose shell tools are on when ENABLED-P."
+  (execute-chatbot-tool (make-instance 'chatbot :enable-shell-p enabled-p)
+                        :built-in "python" (list (cons "args" args))))
+
+(fiveam:test test-execute-chatbot-tool-python-success
+  "Arguments, quotes, newlines, non-ASCII output, stderr and the exit code all survive."
+  (let* ((*bypass-shell-approval-p* t)
+         (code (format nil "import sys~%print(sys.argv[1:], \"q'q\", chr(955))~%sys.stderr.write('oops')~%sys.exit(7)"))
+         (result (run-test-python-tool (vector "-c" code "a  b" "say \"hi\"")))
+         (output (subseq result (or (search "Exit Code: 7" result) (length result)))))
+    (fiveam:is-true (search "[Python Executed]" result))
+    (fiveam:is-true (search "['a  b', 'say \"hi\"'] q'q" output))
+    (fiveam:is-true (find (code-char 955) output))
+    (fiveam:is-true (search "oops" output))))
+
+(fiveam:test test-execute-chatbot-tool-python-refusals
+  "The python tool needs :ENABLE-SHELL-P, a non-empty array of strings and approval."
+  (let ((*bypass-shell-approval-p* t))
+    (fiveam:signals mcp-tool-execution-error (run-test-python-tool #("-V") :enabled-p nil))
+    (fiveam:signals mcp-tool-execution-error (run-test-python-tool #()))
+    (fiveam:signals mcp-tool-execution-error (run-test-python-tool #("-c" 1)))
+    (fiveam:signals mcp-tool-execution-error (run-test-python-tool "-V")))
+  (let* ((asked nil)
+         (*shell-approval-function* (lambda (bot command tool-name)
+                                      (declare (ignore bot))
+                                      (setf asked (list tool-name command))
+                                      nil)))
+    (fiveam:signals mcp-tool-execution-error (run-test-python-tool #("-c" "print(1)")))
+    (fiveam:is (string= "python" (first asked)))
+    (fiveam:is-true (search "print(1)" (second asked)))))
+
 (defmacro qwerty-test (name &body body)
   "Defines a FiveAM test that runs with the Narc keyboard layout set to QWERTY."
   `(fiveam:test ,name

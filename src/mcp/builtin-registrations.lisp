@@ -73,6 +73,9 @@
 (define-builtin-tool "powershell" (bot arguments)
   (execute-powershell-tool bot arguments tool-name))
 
+(define-builtin-tool "python" (bot arguments)
+  (execute-python-tool bot arguments tool-name))
+
 (define-builtin-tool "readSamplingParameters" (bot arguments)
   (declare (ignore arguments))
   (execute-read-sampling-parameters-tool bot))

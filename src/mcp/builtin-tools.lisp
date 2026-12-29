@@ -120,6 +120,16 @@
                                                     (:description . "The PowerShell command or multi-line script text to execute.")))))
                       (:required . ("command"))))))
 
+(defun builtin-python-tool ()
+  "Returns the built-in python tool definition."
+  '((:name . "python")
+    (:description . "Runs the Python interpreter with the given command-line arguments and returns the output (stdout, stderr, exit code). Standard input is empty.")
+    (:input-schema . ((:type . "object")
+                      (:properties . (("args" . ((:type . "array")
+                                                 (:items . ((:type . "string")))
+                                                 (:description . "Array of argument strings to pass to the interpreter, without shell quoting (e.g. [\"-c\", \"print(1 + 1)\"], [\"script.py\", \"input.txt\"], [\"-m\", \"json.tool\", \"data.json\"]). Code after -c may span several lines.")))))
+                      (:required . ("args"))))))
+
 (defun builtin-web-search-tool ()
   "Returns the built-in webSearch tool definition."
   '((:name . "webSearch")
@@ -618,7 +628,8 @@
           (push (cons :built-in (builtin-eval-tool)) tools))
         (when (chatbot-enable-shell-p bot)
           (push (cons :built-in (builtin-shell-tool)) tools)
-          (push (cons :built-in (builtin-powershell-tool)) tools))
+          (push (cons :built-in (builtin-powershell-tool)) tools)
+          (push (cons :built-in (builtin-python-tool)) tools))
         (when (chatbot-filesystem-tools-p bot)
           (unless (chatbot-filesystem-read-only-p bot)
             (push (cons :built-in (builtin-delete-file-tool)) tools)
