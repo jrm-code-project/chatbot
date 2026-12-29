@@ -157,6 +157,31 @@ as a completed user/model turn without invoking the LLM backend."
                  (append messages-with-user (list model-msg)))
            (values input-string result-string)))))))
 
+(defparameter *repl-value-max-length* 2000
+  "The most characters of any one returned value's printed representation that
+the SLY REPL hook records in the conversation history.")
+
+(defun repl-value->string (value &optional (max-length *repl-value-max-length*))
+  "Returns the readable (~S) printed representation of VALUE. When it is longer than
+MAX-LENGTH characters, only the first MAX-LENGTH are kept, followed by a marker
+saying how many characters were omitted."
+  (let* ((text (prin1-to-string value))
+         (omitted (- (length text) max-length)))
+    (if (plusp omitted)
+        (format nil "~A... [~D characters truncated]" (subseq text 0 max-length) omitted)
+        text)))
+
+(defun repl-values->string (values &optional (max-length *repl-value-max-length*))
+  "Returns the text recorded in the conversation for a REPL evaluation that returned
+the list VALUES. Each value is printed and truncated to MAX-LENGTH independently,
+so one oversized value does not hide the others."
+  (format nil "=> ~{~A~^, ~}"
+          (mapcar (lambda (value) (repl-value->string value max-length)) values)))
+
+(defun trim-repl-input (string)
+  "Returns STRING, the text typed at the SLY REPL, without leading or trailing whitespace."
+  (string-trim '(#\Space #\Tab #\Newline #\Return) string))
+
 (defun install-slynk-mrepl-hook ()
   "Advises slynk-mrepl:mrepl-eval to automatically deposit evaluations as synthetic turns."
   (when (find-package "SLYNK-MREPL")
@@ -167,11 +192,11 @@ as a completed user/model turn without invoking the LLM backend."
                 (lambda (repl string)
                   (let ((results (funcall orig-fn repl string)))
                     (handler-case
-                        (let ((trimmed (string-trim " \t\n\r" string)))
+                        (let ((trimmed (trim-repl-input string)))
                           (unless (or (search "(chatbot:chat " trimmed)
                                       (search "(chat " trimmed)
                                       (string= trimmed ""))
-                            (record-repl-turn trimmed (format nil "=> ~{~S~^, ~}" results))))
+                            (record-repl-turn trimmed (repl-values->string results))))
                       (error (e)
                         (format *error-output* "~&[V-HOOK-ERROR]: ~A~%" e)))
                     results)))

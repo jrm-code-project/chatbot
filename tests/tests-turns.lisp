@@ -296,3 +296,20 @@ from every message, leaving all other fields untouched."
          (state (openai-tool-recursion-state bot conv outcome history tagged-recursion-messages)))
     (dolist (message (getf state :request-messages))
       (fiveam:is-false (assoc "turn" message :test #'string=)))))
+
+(fiveam:test test-repl-values->string-keeps-short-values-intact
+  "Values within the limit are printed readably and joined, as are zero values."
+  (fiveam:is (string= "=> 1, \"two\", :THREE" (repl-values->string '(1 "two" :three))))
+  (fiveam:is (string= "=> " (repl-values->string '())))
+  (fiveam:is (string= "12345" (repl-value->string 12345 5))))
+
+(fiveam:test test-repl-values->string-truncates-each-value-independently
+  "An oversized value is cut and marked without affecting the values around it."
+  (fiveam:is (string= "=> 1, 12345... [3 characters truncated], :END"
+                      (repl-values->string '(1 12345678 :end) 5))))
+
+(fiveam:test test-trim-repl-input-removes-only-whitespace
+  "Surrounding whitespace is removed, but the letters t, n and r are kept."
+  (fiveam:is (string= "tree" (trim-repl-input "tree")))
+  (fiveam:is (string= "t" (trim-repl-input (format nil " ~Ct~C~C" #\Tab #\Return #\Newline))))
+  (fiveam:is (string= "" (trim-repl-input (format nil " ~%")))))
