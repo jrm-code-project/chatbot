@@ -79,11 +79,38 @@ runs."
         (sleep 0.02)
         (next)))))
 
+(defparameter *command-tool-maximum-output-bytes* 20000
+  "The most bytes of standard output, and of error output, that a shell, powershell,
+python or gitCall tool call returns to the model.")
+
+(defun read-command-output (file &optional (limit *command-tool-maximum-output-bytes*))
+  "Returns the text that a command wrote to FILE, decoded as UTF-8 with ? for undecodable
+bytes. When FILE is longer than LIMIT bytes, only its beginning and its end are kept,
+with a marker between them saying how many bytes were left out. The rest is never read,
+so that a huge file cannot exhaust memory."
+  (with-open-file (stream file :element-type '(unsigned-byte 8))
+    (flet ((text (start count)
+             (let ((octets (make-array count :element-type '(unsigned-byte 8))))
+               (file-position stream start)
+               (sb-ext:octets-to-string octets
+                                        :end (read-sequence octets stream)
+                                        :external-format '(:utf-8 :replacement #\?)))))
+      (let ((size (file-length stream)))
+        (if (<= size limit)
+            (text 0 size)
+            (let* ((tail (floor limit 2))
+                   (head (- limit tail)))
+              (format nil "~A~%... [~D bytes truncated] ...~%~A"
+                      (text 0 head)
+                      (- size limit)
+                      (text (- size tail) tail))))))))
+
 (defun run-program-with-timeout (command-line directory timeout)
   "Runs COMMAND-LINE in DIRECTORY for at most TIMEOUT seconds. A string goes through the
 system shell; a list is run directly. Returns the standard output, the error output and
 the exit code. The exit code is NIL when the process was killed for running too long; the
-output is then what it wrote until that point. The process is also killed when the wait
+output is then what it wrote until that point. Oversized output is truncated by
+READ-COMMAND-OUTPUT. The process is also killed when the wait
 is interrupted. Output goes through files, so a full pipe cannot block the process."
   (uiop:with-temporary-file (:pathname stdout-file :keep t)
     (uiop:with-temporary-file (:pathname stderr-file :keep t)
@@ -97,9 +124,9 @@ is interrupted. Output goes through files, so a full pipe cannot block the proce
                                (when (uiop:process-alive-p process)
                                  (kill-process-tree! process)
                                  (uiop:wait-process process)))))
-             (flet ((contents (file)
-                      (uiop:read-file-string file :external-format '(:utf-8 :replacement #\?))))
-               (values (contents stdout-file) (contents stderr-file) exit-code)))
+             (values (read-command-output stdout-file)
+                     (read-command-output stderr-file)
+                     exit-code))
         (delete-released-file! stdout-file)
         (delete-released-file! stderr-file)))))
 

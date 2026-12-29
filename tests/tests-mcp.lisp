@@ -3110,6 +3110,31 @@ New Line 3")))
                                    '("timeoutSeconds" . 1))))
       (fiveam:is (< (/ (- (get-internal-real-time) start) internal-time-units-per-second) 15)))))
 
+(fiveam:test test-read-command-output-truncates-the-middle
+  "Output within the limit is returned whole; longer output keeps its start and end."
+  (uiop:with-temporary-file (:pathname file)
+    (flet ((contents (text limit)
+             (with-open-file (stream file :direction :output :if-exists :supersede
+                                          :external-format :utf-8)
+               (write-string text stream))
+             (read-command-output file limit)))
+      (fiveam:is (string= "" (contents "" 4)))
+      (fiveam:is (string= "abcd" (contents "abcd" 4)))
+      (fiveam:is (string= (format nil "abc~%... [4 bytes truncated] ...~%89") (contents "abc456789" 5)))
+      (fiveam:is (string= (string (code-char 955)) (contents (string (code-char 955)) 4))))))
+
+(fiveam:test test-command-tools-truncate-oversized-output
+  "Both output streams of a tool call are truncated, each on its own."
+  (let* ((*bypass-shell-approval-p* t)
+         (*command-tool-maximum-output-bytes* 100)
+         (result (run-test-python-tool
+                  (vector "-c" "import sys; print('START' + 'x' * 500000 + 'END'); sys.stderr.write('y' * 300 + 'LAST')"))))
+    (fiveam:is (< (length result) 1000))
+    (fiveam:is-true (search "START" result))
+    (fiveam:is-true (search "xEND" result))
+    (fiveam:is-true (search "[204 bytes truncated]" result))
+    (fiveam:is-true (search "yLAST" result))))
+
 (fiveam:test test-command-timeout-kills-child-processes
   "Killing a timed-out shell command also kills the process that the shell started."
   (when (uiop:os-windows-p)
