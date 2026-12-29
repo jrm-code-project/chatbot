@@ -132,3 +132,48 @@ Returns the complete response text."
                    :top-p top-p
                    :top-p-specified-p top-pp
                    :context active-context))))))
+
+(defun record-repl-turn (input-string result-string &optional conversation)
+  "Records a REPL evaluation (form and returned value) directly into the conversation history
+as a completed user/model turn without invoking the LLM backend."
+  (when (and (stringp input-string) (stringp result-string))
+    (let ((context (resolve-chat-entry-context conversation)))
+      (execute-chat-entry-shell
+       conversation
+       context
+       (lambda (active-conversation active-context)
+         (declare (ignore active-context))
+         (let* ((current-messages (conversation-messages active-conversation))
+                (user-msg (tag-message-starting-new-turn
+                           (list (cons "role" "user")
+                                 (cons "content" input-string))
+                           current-messages))
+                (messages-with-user (append current-messages (list user-msg)))
+                (model-msg (tag-message-continuing-turn
+                            (list (cons "role" "model")
+                                  (cons "content" result-string))
+                            messages-with-user)))
+           (setf (conversation-messages active-conversation)
+                 (append messages-with-user (list model-msg)))
+           (values input-string result-string)))))))
+
+(defun install-slynk-mrepl-hook ()
+  "Advises slynk-mrepl:mrepl-eval to automatically deposit evaluations as synthetic turns."
+  (when (find-package "SLYNK-MREPL")
+    (let ((sym (find-symbol "MREPL-EVAL-1" "SLYNK-MREPL")))
+      (when (and sym (fboundp sym) (not (get sym 'v-chatbot-hooked)))
+        (let ((orig-fn (symbol-function sym)))
+          (setf (symbol-function sym)
+                (lambda (repl string)
+                  (let ((results (funcall orig-fn repl string)))
+                    (handler-case
+                        (let ((trimmed (string-trim " \t\n\r" string)))
+                          (unless (or (search "(chatbot:chat " trimmed)
+                                      (search "(chat " trimmed)
+                                      (string= trimmed ""))
+                            (record-repl-turn trimmed (format nil "=> ~{~S~^, ~}" results))))
+                      (error (e)
+                        (format *error-output* "~&[V-HOOK-ERROR]: ~A~%" e)))
+                    results)))
+          (setf (get sym 'v-chatbot-hooked) t)
+          :hooked-v-chatbot)))))
