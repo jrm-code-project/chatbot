@@ -248,7 +248,7 @@
           (fiveam:is (not (null (search "This is V's secret entry text." decorated)))))))))
 
 (fiveam:def-test test-chroma-diary-prompt-injection-relevance-filtering ()
-  "Verifies that diary entries exceeding *chroma-diary-relevance-threshold* are filtered out."
+  "Verifies that diary entries exceeding *diary-relevance-threshold* are filtered out."
   (let* ((chatbot (make-instance 'chatbot :persona-name "V"))
          (context (make-test-backend-runtime-context nil)))
     ;; Mock GET for heartbeat and get-collection
@@ -271,7 +271,7 @@
               (t (error "Unexpected POST URL: ~A" url)))))
     (call-with-runtime-context context
       (lambda ()
-        (let ((*chroma-diary-relevance-threshold* 0.5))
+        (let ((*diary-relevance-threshold* 0.5))
           (let ((decorated (decorate-live-user-input chatbot "Help me with the K-machine!")))
             ;; highly relevant document (distance 0.2 <= 0.5) must be included
             (fiveam:is (not (null (search "Highly relevant doc." decorated))))
@@ -444,7 +444,7 @@
               (t (error "Unexpected POST URL: ~A" url)))))
     (call-with-runtime-context context
       (lambda ()
-        (let ((*chroma-memory-relevance-threshold* 0.5))
+        (let ((*memory-relevance-threshold* 0.5))
           (let ((decorated (decorate-live-user-input chatbot "Tell me about V!")))
             (fiveam:is (not (null mock-get-called-p)))
             (fiveam:is (not (null mock-post-called-p)))

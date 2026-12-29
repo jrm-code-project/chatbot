@@ -165,6 +165,11 @@
     :accessor runtime-context-eval-approval-function
     :initform nil
     :documentation "Function used to approve evaluation of a specific persona eval tool expression.")
+   (vector-store
+    :initarg :vector-store
+    :accessor runtime-context-vector-store
+    :initform nil
+    :documentation "Vector store for persona memories, or NIL for the default one; see CURRENT-VECTOR-STORE.")
    (default-conversation
     :initarg :default-conversation
     :accessor runtime-context-default-conversation
@@ -551,7 +556,7 @@ are naturally shared across multiple conversation snapshots."
 ;;; call and response exchanges -- ending with the model's final text. Turns
 ;;; are tagged with the wall-clock timestamp (in universal-time seconds, with
 ;;; sub-second precision) at which they began, so that turns retrieved from
-;;; different sources (the live conversation window, ChromaDB RAG retrieval)
+;;; different sources (the live conversation window, vector store RAG retrieval)
 ;;; can always be merged back into one chronologically ordered sequence. Turn
 ;;; membership is recorded on each message at append time (see
 ;;; TAG-MESSAGE-STARTING-NEW-TURN / TAG-MESSAGE-CONTINUING-TURN below) rather

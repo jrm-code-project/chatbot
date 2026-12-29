@@ -515,7 +515,7 @@ Returns a plist: (:directory <directory-path-or-nil> :fallback-p <boolean>)."
 
 (defun attach-persona-memory-mcp-server (conversation persona-dir)
   "Attaches a persona-scoped memory MCP server when PERSONA-DIR contains memory.json.
-DJOS cannot run one (it is a Node program); there, memory comes from ChromaDB alone."
+DJOS cannot run one (it is a Node program); there, memory comes from the vector store alone."
   (let ((memory-json-path #-djos (persona-memory-json-path persona-dir)
                           #+djos (progn persona-dir nil)))
     (when memory-json-path
@@ -557,9 +557,9 @@ DJOS cannot run one (it is a Node program); there, memory comes from ChromaDB al
 
 (defun save-persona-diary-entry (persona-name content &key entry-number date tone topic)
   "Saves a new diary entry for the persona named PERSONA-NAME to both disk (under ~/.Personas/<persona>/Diary/<entry_number>.txt)
-and to the ChromaDB <persona>_Diary collection.
-If the ChromaDB collection does not exist, it will be created.
-Returns the response from the ChromaDB add operation."
+and to the vector store <persona>_Diary collection.
+If the vector store collection does not exist, it will be created.
+Returns the response from the vector store add operation."
   (let* ((persona-dir (resolve-persona-directory persona-name))
          (diary-dir (merge-pathnames "Diary/" persona-dir))
          (filename (format nil "~D.txt" entry-number))
@@ -569,18 +569,17 @@ Returns the response from the ChromaDB add operation."
       (write-string content stream))
     (log-message :info "Saved diary entry to disk"
                  :context `(("path" . ,(namestring file-path))))
-    ;; If ChromaDB is alive, add to collection
-    (if (not (chroma-alive-p))
+    ;; If the vector store is available, add to collection
+    (if (not (store-alive? (current-vector-store)))
         (progn
-          (log-message :info "ChromaDB not running. Skipping collection insert."
+          (log-message :info "Vector store unavailable. Skipping collection insert."
                        :context `(("persona" . ,(string persona-name))))
           (values nil :host-unavailable))
         (let* ((collection-name (format nil "~A_Diary" (string persona-name)))
-               (collection (or (chroma-get-collection collection-name)
-                               (chroma-create-collection collection-name :get-or-create t))))
+               (collection (ensure-collection (current-vector-store) collection-name)))
           (if (null collection)
               (progn
-                (log-message :warn "Could not create or get ChromaDB collection"
+                (log-message :warn "Could not create or get vector store collection"
                              :context `(("collection" . ,collection-name)))
                 nil)
               (let ((collection-id (cdr (assoc :id collection)))
@@ -589,23 +588,22 @@ Returns the response from the ChromaDB add operation."
                                 (:date . ,(or date ""))
                                 (:tone . ,(or tone ""))
                                 (:topic . ,(or topic "")))))
-                (chroma-add collection-id (list id)
+                (store-add (current-vector-store) collection-id (list id)
                             :documents (list content)
                             :metadatas (list metadata))))))))
 
 (defun ensure-persona-skills-collection (persona-name)
-  "Ensures that the skills ChromaDB collection exists for the given persona.
+  "Ensures that the skills vector store collection exists for the given persona.
 If it doesn't exist, it creates it."
-  (when (and persona-name (chroma-alive-p))
+  (when (and persona-name (store-alive? (current-vector-store)))
     (let ((collection-name (format nil "~A_Skills" (string persona-name))))
-      (or (chroma-get-collection collection-name)
-          (chroma-create-collection collection-name :get-or-create t)))))
+      (ensure-collection (current-vector-store) collection-name))))
 
 (defun save-persona-skill (persona-name skill-name content &key description)
   "Saves a new skill for the persona named PERSONA-NAME to both disk (under ~/.Personas/<persona>/Skills/<skill-name>.txt)
-and to the ChromaDB <persona>_Skills collection.
-If the ChromaDB collection does not exist, it will be created.
-Returns the response from the ChromaDB add operation."
+and to the vector store <persona>_Skills collection.
+If the vector store collection does not exist, it will be created.
+Returns the response from the vector store add operation."
   (let* ((persona-dir (resolve-persona-directory persona-name))
          (skills-dir (merge-pathnames "Skills/" persona-dir))
          (filename (format nil "~A.txt" skill-name))
@@ -615,18 +613,17 @@ Returns the response from the ChromaDB add operation."
       (write-string content stream))
     (log-message :info "Saved skill to disk"
                  :context `(("path" . ,(namestring file-path))))
-    ;; If ChromaDB is alive, add to collection
-    (if (not (chroma-alive-p))
+    ;; If the vector store is available, add to collection
+    (if (not (store-alive? (current-vector-store)))
         (progn
-          (log-message :info "ChromaDB not running. Skipping collection insert."
+          (log-message :info "Vector store unavailable. Skipping collection insert."
                        :context `(("persona" . ,(string persona-name))))
           (values nil :host-unavailable))
         (let* ((collection-name (format nil "~A_Skills" (string persona-name)))
-               (collection (or (chroma-get-collection collection-name)
-                               (chroma-create-collection collection-name :get-or-create t))))
+               (collection (ensure-collection (current-vector-store) collection-name)))
           (if (null collection)
               (progn
-                (log-message :warn "Could not create or get ChromaDB collection"
+                (log-message :warn "Could not create or get vector store collection"
                              :context `(("collection" . ,collection-name)))
                 nil)
               (let ((collection-id (cdr (assoc :id collection)))
@@ -634,7 +631,7 @@ Returns the response from the ChromaDB add operation."
                     (metadata `((:skill--name . ,skill-name)
                                 (:description . ,(or description ""))))
                     (embedding (string->embedding-vector content :model "gemini-embedding-2")))
-                (chroma-add collection-id (list id)
+                (store-add (current-vector-store) collection-id (list id)
                             :documents (list content)
                             :embeddings (list embedding)
                             :metadatas (list metadata))))))))
@@ -678,16 +675,15 @@ Returns the response from the ChromaDB add operation."
            (resource-files (collect-md-files resources-dir))
            (resource-paths-str (cl-json:encode-json-to-string (coerce (mapcar #'namestring resource-files) 'vector)))
            (skill-name (car (last (pathname-directory skill-dir)))))
-      (when (not (chroma-alive-p))
-        (log-message :warn "ChromaDB not running. Skipping add-skill." :context `(("skill" . ,(namestring skill-dir))))
+      (when (not (store-alive? (current-vector-store)))
+        (log-message :warn "Vector store unavailable. Skipping add-skill." :context `(("skill" . ,(namestring skill-dir))))
         (return-from add-skill (values nil :host-unavailable)))
       
       (let* ((collection-name (format nil "~A_Skills" (string persona-name)))
-             (collection (or (chroma-get-collection collection-name)
-                             (chroma-create-collection collection-name :get-or-create t))))
+             (collection (ensure-collection (current-vector-store) collection-name)))
         (if (null collection)
             (progn
-              (log-message :warn "Could not create or get ChromaDB collection" :context `(("collection" . ,collection-name)))
+              (log-message :warn "Could not create or get vector store collection" :context `(("collection" . ,collection-name)))
               nil)
             (let ((collection-id (cdr (assoc :id collection)))
                   (id (format nil "skill-~A" skill-name))
@@ -695,7 +691,7 @@ Returns the response from the ChromaDB add operation."
                               (:resource--paths . ,resource-paths-str)
                               (:skill--name . ,skill-name)))
                   (embedding (string->embedding-vector description :model "gemini-embedding-2")))
-              (chroma-add collection-id (list id)
+              (store-add (current-vector-store) collection-id (list id)
                           :documents (list description)
                           :embeddings (list embedding)
                           :metadatas (list metadata))))))))

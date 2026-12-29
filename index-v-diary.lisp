@@ -88,15 +88,14 @@ Entries to analyze:
 
 (defun run-indexing ()
   "Main function to coordinate V diary indexing."
-  (format t "Checking if ChromaDB is running...~%")
+  (format t "Checking if the vector store is available...~%")
   (finish-output)
-  (if (not (chroma-alive-p))
+  (if (not (store-alive? (current-vector-store)))
       (progn
-        (format t "ChromaDB is not running on ~A:~D. Skipping V_Diary indexing.~%"
-                *chroma-host* *chroma-port*)
+        (format t "The vector store is not available. Skipping V_Diary indexing.~%")
         (finish-output)
         (uiop:quit 0))
-      (format t "ChromaDB is running! Proceeding with indexing.~%"))
+      (format t "The vector store is available. Proceeding with indexing.~%"))
 
   (let* ((persona-dir (resolve-persona-directory "V"))
          (diary-dir (merge-pathnames "Diary/" persona-dir))
@@ -131,7 +130,7 @@ Entries to analyze:
           (format t "done.~%")
           (finish-output)
 
-          ;; 3. Insert/Save each entry in ChromaDB
+          ;; 3. Insert/Save each entry in the vector store
           (dolist (entry batch)
             (let* ((entry-number (getf entry :entry-number))
                    (content (getf entry :content))
@@ -161,7 +160,7 @@ Entries to analyze:
         ;; Respect Gemini API rate limit by pausing briefly between batches
         (sleep 1.0)))
 
-    (format t "Successfully completed indexing of all ~D diary entries into ChromaDB collection V_Diary!~%" total)
+    (format t "Successfully completed indexing of all ~D diary entries into the vector store collection V_Diary!~%" total)
     (finish-output)
     (uiop:quit 0)))
 

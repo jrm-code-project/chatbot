@@ -139,16 +139,16 @@ Returns (values next-state next-streak use-stronger-p)."
               (conversation-swp-streak conversation) next-streak)
         (values target-model use-stronger-p)))))
 
-(defvar *chroma-diary-relevance-threshold* 0.5
+(defvar *diary-relevance-threshold* 0.5
   "The maximum allowed distance (e.g. squared L2) for a diary entry to be considered relevant.
 Smaller distances indicate higher similarity. A threshold of 0.5 corresponds to medium-high relevance.")
 
-(defvar *chroma-memory-relevance-threshold* 0.5
+(defvar *memory-relevance-threshold* 0.5
   "The maximum allowed distance (e.g. squared L2) for a memory observation to be considered relevant.
 Smaller distances indicate higher similarity. A threshold of 0.5 corresponds to medium-high relevance.")
 
-(defun extract-chroma-query-results (query-resp)
-  "Safely extracts a list of plists containing :document, :metadata, and :distance from a nested Chroma query response."
+(defun extract-store-query-results (query-resp)
+  "Safely extracts a list of plists containing :document, :metadata, and :distance from a nested vector store query response."
   (let ((docs-outer (cdr (assoc :documents query-resp)))
         (metas-outer (cdr (assoc :metadatas query-resp)))
         (dists-outer (cdr (assoc :distances query-resp))))
@@ -162,23 +162,22 @@ Smaller distances indicate higher similarity. A threshold of 0.5 corresponds to 
               collect (list :document doc :metadata meta :distance dist))))))
 
 (defun get-relevant-diary-entries-text (persona-name query-text)
-  "Retrieves up to 3 relevant diary entries from ChromaDB for the given PERSONA-NAME,
-using QUERY-TEXT as the query, filtering out any that do not pass *chroma-diary-relevance-threshold*."
+  "Retrieves up to 3 relevant diary entries from the vector store for the given PERSONA-NAME,
+using QUERY-TEXT as the query, filtering out any that do not pass *diary-relevance-threshold*."
   (handler-case
-      (when (and persona-name (chroma-alive-p))
+      (when (and persona-name (store-alive? (current-vector-store)))
         (let* ((collection-name (format nil "~A_Diary" (string persona-name)))
-               (collection (or (chroma-get-collection collection-name)
-                               (chroma-create-collection collection-name :get-or-create t))))
+               (collection (ensure-collection (current-vector-store) collection-name)))
           (when collection
             (let* ((collection-id (cdr (assoc :id collection)))
                    ;; Generate embedding vector for the query text
                    (query-vector (string->embedding-vector query-text :model "gemini-embedding-2"))
-                   ;; Query ChromaDB for top 3 results
-                   (query-resp (chroma-query collection-id (list query-vector) :n-results 3))
-                   (results (extract-chroma-query-results query-resp))
+                   ;; Query the store for top 3 results
+                   (query-resp (store-query (current-vector-store) collection-id (list query-vector) :n-results 3))
+                   (results (extract-store-query-results query-resp))
                    ;; Filter results by relevance threshold
                    (filtered-results (remove-if (lambda (res)
-                                                  (> (getf res :distance) *chroma-diary-relevance-threshold*))
+                                                  (> (getf res :distance) *diary-relevance-threshold*))
                                                 results)))
               (when filtered-results
                 (with-output-to-string (s)
@@ -205,23 +204,22 @@ using QUERY-TEXT as the query, filtering out any that do not pass *chroma-diary-
       nil)))
 
 (defun get-relevant-memories-text (persona-name query-text)
-  "Retrieves up to 8 relevant memory observations from ChromaDB for the given PERSONA-NAME,
-using QUERY-TEXT as the query, filtering out any that do not pass *chroma-memory-relevance-threshold*."
+  "Retrieves up to 8 relevant memory observations from the vector store for the given PERSONA-NAME,
+using QUERY-TEXT as the query, filtering out any that do not pass *memory-relevance-threshold*."
   (handler-case
-      (when (and persona-name (chroma-alive-p))
+      (when (and persona-name (store-alive? (current-vector-store)))
         (let* ((collection-name (format nil "~A_Memory" (string persona-name)))
-               (collection (or (chroma-get-collection collection-name)
-                               (chroma-create-collection collection-name :get-or-create t))))
+               (collection (ensure-collection (current-vector-store) collection-name)))
           (when collection
             (let* ((collection-id (cdr (assoc :id collection)))
                    ;; Generate embedding vector for the query text
                    (query-vector (string->embedding-vector query-text :model "gemini-embedding-2"))
-                   ;; Query ChromaDB for top 8 results
-                   (query-resp (chroma-query collection-id (list query-vector) :n-results 8))
-                   (results (extract-chroma-query-results query-resp))
+                   ;; Query the store for top 8 results
+                   (query-resp (store-query (current-vector-store) collection-id (list query-vector) :n-results 8))
+                   (results (extract-store-query-results query-resp))
                    ;; Filter results by relevance threshold
                    (filtered-results (remove-if (lambda (res)
-                                                  (> (getf res :distance) *chroma-memory-relevance-threshold*))
+                                                  (> (getf res :distance) *memory-relevance-threshold*))
                                                 results)))
               (when filtered-results
                 (with-output-to-string (s)
@@ -244,21 +242,20 @@ using QUERY-TEXT as the query, filtering out any that do not pass *chroma-memory
       nil)))
 
 (defun query-persona-memory-tool-text (persona-name query-text &optional (n-results 3))
-  "Proactively queries the PERSONA-NAME's ChromaDB Memory collection for the top N-RESULTS
+  "Proactively queries the PERSONA-NAME's vector store Memory collection for the top N-RESULTS
 matches to QUERY-TEXT (unfiltered by relevance threshold) and returns a formatted string
 suitable for returning to the model, or a \"no results\" message when nothing is found."
   (handler-case
-      (if (not (and persona-name (chroma-alive-p)))
+      (if (not (and persona-name (store-alive? (current-vector-store))))
           "No semantic memory results found (memory store is unavailable)."
           (let* ((collection-name (format nil "~A_Memory" (string persona-name)))
-                 (collection (or (chroma-get-collection collection-name)
-                                 (chroma-create-collection collection-name :get-or-create t))))
+                 (collection (ensure-collection (current-vector-store) collection-name)))
             (if (not collection)
                 "No semantic memory results found (memory store is unavailable)."
                 (let* ((collection-id (cdr (assoc :id collection)))
                        (query-vector (string->embedding-vector query-text :model "gemini-embedding-2"))
-                       (query-resp (chroma-query collection-id (list query-vector) :n-results n-results))
-                       (results (extract-chroma-query-results query-resp)))
+                       (query-resp (store-query (current-vector-store) collection-id (list query-vector) :n-results n-results))
+                       (results (extract-store-query-results query-resp)))
                   (if (not results)
                       "No semantic memory results found."
                       (with-output-to-string (s)
@@ -281,20 +278,19 @@ suitable for returning to the model, or a \"no results\" message when nothing is
       "Failed to query semantic memory.")))
 
 (defun get-relevant-skills (persona-name query-text &key (n-results 5) (threshold 0.5))
-  "Retrieves up to N-RESULTS relevant skills from ChromaDB for the given PERSONA-NAME,
+  "Retrieves up to N-RESULTS relevant skills from the vector store for the given PERSONA-NAME,
 using QUERY-TEXT as the query, filtering out any that do not pass THRESHOLD (default 0.5)."
   (handler-case
-      (when (and persona-name (chroma-alive-p))
+      (when (and persona-name (store-alive? (current-vector-store)))
         (let* ((collection-name (format nil "~A_Skills" (string persona-name)))
-               (collection (or (chroma-get-collection collection-name)
-                               (chroma-create-collection collection-name :get-or-create t))))
+               (collection (ensure-collection (current-vector-store) collection-name)))
           (when collection
             (let* ((collection-id (cdr (assoc :id collection)))
                    ;; Generate embedding vector for the query text
                    (query-vector (string->embedding-vector query-text :model "gemini-embedding-2"))
-                   ;; Query ChromaDB for top results
-                   (query-resp (chroma-query collection-id (list query-vector) :n-results n-results))
-                   (results (extract-chroma-query-results query-resp)))
+                   ;; Query the store for top results
+                   (query-resp (store-query (current-vector-store) collection-id (list query-vector) :n-results n-results))
+                   (results (extract-store-query-results query-resp)))
               ;; Filter results by relevance threshold
               (remove-if (lambda (res)
                            (and threshold (> (getf res :distance) threshold)))

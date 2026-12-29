@@ -84,7 +84,7 @@ Backends listed here lack a suitable cheap model of their own, so cheap
 summarization requests are instead routed to the overriding backend.")
 
 (defun memory-rag-supported? (bot)
-  "Returns true when BOT's backend can use the ChromaDB memory RAG (diary, memory,
+  "Returns true when BOT's backend can use the vector store memory RAG (diary, memory,
 and fact-card retrieval and indexing). Embeddings come from Google, so only the
 :google and :gemini backends are supported."
   (and bot

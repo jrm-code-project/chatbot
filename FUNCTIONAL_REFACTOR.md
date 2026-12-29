@@ -37,7 +37,7 @@ To transition the system to a modern functional design, we apply the **Functiona
                   +-----------------------------------------------+
                   |               IMPERATIVE SHELL                |
                   |  - Web Server, CLI Entry, Sockets, Processes   |
-                  |  - Database Access (ChromaDB)                 |
+                  |  - Database Access (vector store)             |
                   |  - LLM Network Requests (REST, SSE)           |
                   +-----------------------+-----------------------+
                                           |
@@ -71,7 +71,7 @@ The following table lays out an incremental roadmap to refactor the chatbot code
 | **3** | **History Management** | **Immutable History Trees (Git-like Branches).** <br>Replace the flat array of `messages` with a persistent, singly-linked list or tree structure. Creating a "branch" or reverting to a previous turn becomes $O(1)$ and zero-risk, as older nodes are shared safely across conversation snapshots. | **Medium** | **High** <br>(Unlocks highly safe agentic planning, speculation, and zero-overhead backtracking.) | 2 days |
 | **4** | **Provider Backends** | **Pure Request Assembly & Parsing.** <br>Extract all REST payload building and SSE stream parser logic from `backend-*.lisp`. They should be pure functions that take a `conversation` and return a raw JSON payload string (and vice-versa for parsing outputs), separating protocol parsing from network side-effects. | **Medium** | **Medium** <br>(Enables robust offline unit testing of payload structures and provider edge cases.) | 2 days |
 | **5** | **Sticky Warmth Protocol** | **Pure SWP State Machine.** <br>Define the Sticky Warmth Protocol as a pure state transition table: `(next-swp-state current-state failure-p response-tokens) -> (next-state, fallback-p)`. Move all side-effectual API retries and fallback network dispatch to the Imperative Shell. | **Low** | **High** <br>(Guarantees deterministic failover rules and eliminates complex inline retry code.) | 1 day |
-| **6** | **Imperative Shell Boundary** | **Monadic/Declarative Effect Shell Integration.** <br>Gather all side-effects (ChromaDB syncs, filesystem writes, subprocess lifecycles) under a central, thin handler. The functional core returns a list of declarative "effect descriptions" which the shell interprets and runs, keeping the entire runtime testable via standard mock interpreters. | **High** | **Maximum** <br>(Achieves total separation of concerns; the core system becomes 100% pure and highly testable.) | 3-4 days |
+| **6** | **Imperative Shell Boundary** | **Monadic/Declarative Effect Shell Integration.** <br>Gather all side-effects (vector store syncs, filesystem writes, subprocess lifecycles) under a central, thin handler. The functional core returns a list of declarative "effect descriptions" which the shell interprets and runs, keeping the entire runtime testable via standard mock interpreters. | **High** | **Maximum** <br>(Achieves total separation of concerns; the core system becomes 100% pure and highly testable.) | 3-4 days |
 
 ---
 

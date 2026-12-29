@@ -15,15 +15,14 @@
 
 (defun run-indexing ()
   "Main function to coordinate V skills indexing."
-  (format t "Checking if ChromaDB is running...~%")
+  (format t "Checking if the vector store is available...~%")
   (finish-output)
-  (if (not (chroma-alive-p))
+  (if (not (store-alive? (current-vector-store)))
       (progn
-        (format t "ChromaDB is not running on ~A:~D. Skipping V_Skills indexing.~%"
-                *chroma-host* *chroma-port*)
+        (format t "The vector store is not available. Skipping V_Skills indexing.~%")
         (finish-output)
         (uiop:quit 0))
-      (format t "ChromaDB is running! Proceeding with indexing.~%"))
+      (format t "The vector store is available. Proceeding with indexing.~%"))
 
   (let* ((persona-dir (resolve-persona-directory "V"))
          (skills-dir (merge-pathnames "Skills/" persona-dir))
@@ -54,7 +53,7 @@
                   (format t "success.~%")
                   (finish-output)))))))
 
-    (format t "Successfully completed indexing of all ~D skills into ChromaDB collection V_Skills!~%" total)
+    (format t "Successfully completed indexing of all ~D skills into the vector store collection V_Skills!~%" total)
     (finish-output)
     (uiop:quit 0)))
 

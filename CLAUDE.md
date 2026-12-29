@@ -19,11 +19,12 @@ This is a Common Lisp ASDF system (`chatbot`) that assumes SBCL and Quicklisp. R
 - `chatbot/tests`'s `test-op` calls `chatbot::run-all-tests`, so a passing ASDF run and a passing `run-all-tests` mean the same thing.
 - There is one test file per subsystem in `tests/`. Some of these files are over 100 KB, so read `TECHNICAL_DEBT.md` before you add much to one.
 - `tests/device/` is not part of `chatbot/tests`.
+- `vector-db` is a sibling repository (`../vector-db`) that ASDF must be able to find.
 - Some dependencies (`function`, `google`, `jsonx`, `series`, `cl-chroma`, etc.) are local checkouts in the repository root and are not in git.
 
 ## Layout
 
-- `chatbot.asd` defines two systems. Runtime code goes in `chatbot` (`src/`) and tests go in `chatbot/tests` (`tests/`); don't mix them. A new file needs explicit `:depends-on` edges in `chatbot.asd`.
+- `chatbot.asd` defines three systems. Runtime code goes in `chatbot` (`src/`), tests go in `chatbot/tests` (`tests/`), and the ChromaDB client and importer are `chatbot/chromadb` (`src/chromadb/`), which the runtime must not depend on; don't mix them. A new file needs explicit `:depends-on` edges in `chatbot.asd`.
 - `code.py` and `boot.py` are CircuitPython firmware for the V-Bridge, a BLE-to-USB-HID dongle. `src/tools/narc_ble_send.py` is the host-side BLE sender and session daemon that `src/tools/narc.lisp` drives. The README documents the wire protocol (`K:`, `C:`, `X:`, `A:`, `S:` commands, capability handshake such as `PACED`/`KEEPALIVE`). A firmware change and a sender change must stay compatible with each other.
 - `README.md` documents the REPL-facing API: `chat`, `new-chat`, `new-chat-persona`, persona generation and the wizard, the sandbox registry, `round-robin-chat` and `run-arena`. It also documents the persona format, `~/.Personas/<Name>/config.lisp` plus `system-instructions.md`.
 
@@ -50,8 +51,9 @@ This is a Common Lisp ASDF system (`chatbot`) that assumes SBCL and Quicklisp. R
   - Agentic loops are autonomous worker threads. Their code is split into startup, state, worker and monitor files, and they support approval pause/resume and watchdog restarts.
   - `round-robin.lisp` and `run-arena` handle multi-persona exchanges.
   - `sandbox-personas.lisp` is the name-keyed persona registry.
+- **Vector store**: diary, memory, fact card and skill embeddings go through the `store-*` generic functions of the system `vector-db` (a repository of its own, beside this one), called on `(current-vector-store)`. The default is a `lisp-vector-store` with its files under `~/.chatbot/data/vectors/`; `utils/lisp-vector-store.lisp` chooses the directory and gives `vector-db` the chatbot's logging and embedding functions. DJOS relies on that component's name. Operations log errors and return `(values nil :error)`; they do not signal. The runtime has no ChromaDB dependency: the REST client, its `chroma-store` adapter and `import-chromadb!` (`import-chromadb.lisp`) are in the optional system `chatbot/chromadb` (`src/chromadb/`). `run-all-tests` installs a `chroma-store` so that tests can mock the traffic and never touch the user's store; use `with-test-vector-store` for a real one. Tests of the store itself belong in `vector-db`.
 - **Personas and persistence**:
-  - Persona preload is *synthetic conversation history*. The sources are `config.lisp`, system instructions, `compressed-memory.txt`/`memory.json`, and diary files from `CompressedDiary/` or `Diary/`. A persona may also attach a memory MCP server or ChromaDB (`utils/chromadb.lisp`).
+  - Persona preload is *synthetic conversation history*. The sources are `config.lisp`, system instructions, `compressed-memory.txt`/`memory.json`, and diary files from `CompressedDiary/` or `Diary/`. A persona may also attach a memory MCP server, and recalls from the vector store.
   - Checkpoints are JSON (`conversation-persistence.lisp`, `checkpoint-schema.lisp`).
   - `conversation-compression.lisp` replaces old history with digest messages.
   - Per-turn `:files` attachments and retrieved diary/memory text are sent for one turn and never stored in history (`decorate-live-user-input`'s second value is the form that is stored).

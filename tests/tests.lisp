@@ -76,6 +76,8 @@
                                 *test-default-gemini-api-key-function*
                                 (current-gemini-api-key-function)
                                 prefer-context-p)
+     ;; Tests that are not about the Lisp store mock the store's traffic as ChromaDB requests.
+     :vector-store (make-instance 'chroma-store)
      :default-conversation (current-default-conversation)
      :active-conversation conversation
      :active-planner (current-active-planner)
@@ -131,6 +133,15 @@ unique, so that test runs in separate processes do not collide."
       (ignore-errors
        (uiop:delete-directory-tree directory :validate t :if-does-not-exist :ignore)))))
 
+(defun call-with-mockable-vector-store (thunk)
+  "Calls THUNK while the default runtime context, and so every context made from it, uses a
+CHROMA-STORE, whose traffic tests can mock. Without this they would write to the user's own store.
+The context is changed and not rebound so that background threads see the change too."
+  (let ((original (runtime-context-vector-store *default-runtime-context*)))
+    (setf (runtime-context-vector-store *default-runtime-context*) (make-instance 'chroma-store))
+    (unwind-protect (funcall thunk)
+      (setf (runtime-context-vector-store *default-runtime-context*) original))))
+
 (setf (fdefinition 'run-all-tests)
       (lambda ()
         "Utility to run the chatbot-suite tests and return results."
@@ -155,7 +166,9 @@ unique, so that test runs in separate processes do not collide."
               ;; *fact-cards-enabled-p* to exercise the feature with their own mocks.
               (*fact-cards-enabled-p* nil))
           (let ((results (call-with-temporary-minions-directory
-                          (lambda () (fiveam:run 'chatbot-suite)))))
+                          (lambda ()
+                            (call-with-mockable-vector-store
+                             (lambda () (fiveam:run 'chatbot-suite)))))))
             (fiveam:explain! results)
             (test-results-passed-p results)))))
 

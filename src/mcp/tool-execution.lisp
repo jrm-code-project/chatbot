@@ -147,16 +147,15 @@ Sentence:" entity-name entity-type observation))
       (format nil "~A (~A): ~A" entity-name (or entity-type "Entity") observation))))
 
 (defun sync-knowledge-graph-observations (bot tool-name arguments)
-  "Intercepts knowledge graph mutations and syncs new observations to the ChromaDB <persona>_Memory collection as complete sentences."
+  "Intercepts knowledge graph mutations and syncs new observations to the vector store <persona>_Memory collection as complete sentences."
   (handler-case
       (let ((persona (chatbot-persona-name bot)))
         (when (and persona (memory-rag-supported? bot)
                    (member tool-name '("add_observations" "create_entities") :test #'string-equal))
           (let ((observations (extract-observations-from-tool tool-name arguments)))
-            (when (and observations (chroma-alive-p))
+            (when (and observations (store-alive? (current-vector-store)))
               (let* ((collection-name (format nil "~A_Memory" (string persona)))
-                     (collection (or (chroma-get-collection collection-name)
-                                     (chroma-create-collection collection-name :get-or-create t))))
+                     (collection (ensure-collection (current-vector-store) collection-name)))
                 (when collection
                   (let ((collection-id (cdr (assoc :id collection))))
                     (dolist (obs observations)
@@ -177,12 +176,12 @@ Sentence:" entity-name entity-type observation))
                                      :context `(("persona" . ,persona)
                                                 ("id" . ,id)
                                                 ("sentence" . ,sentence)))
-                        (chroma-add collection-id (list id)
+                        (store-add (current-vector-store) collection-id (list id)
                                     :embeddings (list vector)
                                     :documents (list sentence)
                                     :metadatas (list metadata)))))))))))
     (error (e)
-      (log-message :warn "Failed to sync knowledge graph observations to ChromaDB"
+      (log-message :warn "Failed to sync knowledge graph observations to the vector store"
                    :context `(("error" . ,(princ-to-string e)))))))
 
 (defvar *tool-after-execution-hooks* nil
@@ -198,7 +197,7 @@ Each function is called with arguments (bot tool-name arguments result).")
   (setf *tool-after-execution-hooks* (remove hook-fn *tool-after-execution-hooks*)))
 
 (defun sync-knowledge-graph-observations-hook (bot tool-name arguments result)
-  "Post-tool execution hook to sync knowledge graph observations to ChromaDB after successful execution."
+  "Post-tool execution hook to sync knowledge graph observations to the vector store after successful execution."
   (declare (ignore result))
   (sync-knowledge-graph-observations bot tool-name arguments))
 
@@ -212,7 +211,7 @@ Each function is called with arguments (bot tool-name arguments result).")
   (declare (ignore result))
   (let ((effects nil))
     (when (member tool-name '("create_entities" "add_observations") :test #'string-equal)
-      (push (make-effect :type :chromadb-sync
+      (push (make-effect :type :vector-store-sync
                          :args (list :bot bot :tool-name tool-name :arguments arguments))
             effects))
     (nreverse effects)))
@@ -222,7 +221,7 @@ Each function is called with arguments (bot tool-name arguments result).")
   (let ((type (effect-type effect))
         (args (effect-args effect)))
     (cond
-      ((eq type :chromadb-sync)
+      ((eq type :vector-store-sync)
        (let ((bot (getf args :bot))
              (tool-name (getf args :tool-name))
              (arguments (getf args :arguments)))

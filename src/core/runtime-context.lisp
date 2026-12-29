@@ -91,6 +91,7 @@ CURRENT-ACTIVE-CONVERSATION with an explicit runtime context instead.")
                                   (gemini-api-key-function nil gemini-api-key-function-p)
                                   (filesystem-access-approval-function nil filesystem-access-approval-function-p)
                                   (eval-approval-function nil eval-approval-function-p)
+                                  (vector-store nil vector-store-p)
                                   (default-conversation nil default-conversation-p)
                                   (agentic-loop-default-backend nil agentic-loop-default-backend-p)
                                   (agentic-loop-default-model nil agentic-loop-default-model-p)
@@ -173,6 +174,10 @@ compatibility-only ambient special variables."
                                                       eval-approval-function
                                                       #'runtime-context-eval-approval-function
                                                       *eval-approval-function*)
+                     :vector-store (inherit vector-store-p
+                                            vector-store
+                                            #'runtime-context-vector-store
+                                            nil)
                      :default-conversation (inherit default-conversation-p
                                                    default-conversation
                                                    #'runtime-context-default-conversation

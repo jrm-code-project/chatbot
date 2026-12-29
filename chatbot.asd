@@ -16,7 +16,8 @@
                "series"
                "str"
                "trivial-timeout"
-               "uiop")
+               "uiop"
+               "vector-db")
   :weakly-depends-on ("llambda")
   :in-order-to ((test-op (test-op "chatbot/tests")))
   :components
@@ -43,7 +44,7 @@
     (:file "inbox-polling"      :pathname "core/inbox-polling" :depends-on ("package" "vars" "data" "logging"))
     (:file "http-utils"         :pathname "utils/http-utils" :depends-on ("package" "vars" "logging"))
     (:file "text-to-speech"     :pathname "utils/text-to-speech" :depends-on ("package" "vars" "logging" "http-utils" "json-utils" "inbox-polling"))
-     (:file "chromadb"           :pathname "utils/chromadb" :depends-on ("package" "vars" "http-utils" "json-utils"))
+     (:file "lisp-vector-store"  :pathname "utils/lisp-vector-store" :depends-on ("package" "data" "provider-config" "runtime-context" "logging"))
      (:file "text-utils"         :pathname "utils/text-utils" :depends-on ("package" "json-utils"))
      (:file "builtin-tools"      :pathname "mcp/builtin-tools" :depends-on ("package" "data"))
      (:file "mcp-dispatch"       :pathname "mcp/mcp-dispatch" :depends-on ("package" "vars" "data" "json-utils" "builtin-tools"))
@@ -66,19 +67,19 @@
      (:file "agentic-loop-monitor" :pathname "orchestration/agentic-loop-monitor" :depends-on ("package" "vars" "data" "logging" "agentic-loop-state" "agentic-loop-worker"))
      (:file "agentic-loop-tools" :pathname "mcp/agentic-loop-tools" :depends-on ("package" "vars" "data" "mcp" "tool-arguments" "agentic-loop-worker"))
      (:file "builtin-registrations" :pathname "mcp/builtin-registrations" :depends-on ("package" "vars" "data" "json-utils" "builtin-dispatch" "mcp" "tool-arguments" "filesystem-tools" "chatbot-state-tools" "eval-grounding-tools" "git-tools" "shell-tools" "planner-minion-tools" "agentic-loop-worker" "agentic-loop-tools"))
-     (:file "tool-execution"     :pathname "mcp/tool-execution" :depends-on ("package" "vars" "data" "json-utils" "builtin-tools" "builtin-dispatch" "mcp-dispatch" "tool-registry" "mcp" "tool-arguments" "filesystem-tools" "chatbot-state-tools" "eval-grounding-tools" "git-tools" "shell-tools" "planner-minion-tools" "agentic-loop-worker" "agentic-loop-tools" "builtin-registrations" "chromadb"))
+     (:file "tool-execution"     :pathname "mcp/tool-execution" :depends-on ("package" "vars" "data" "json-utils" "builtin-tools" "builtin-dispatch" "mcp-dispatch" "tool-registry" "mcp" "tool-arguments" "filesystem-tools" "chatbot-state-tools" "eval-grounding-tools" "git-tools" "shell-tools" "planner-minion-tools" "agentic-loop-worker" "agentic-loop-tools" "builtin-registrations" "lisp-vector-store"))
      (:file "attachment-paths"   :pathname "attachments/attachment-paths" :depends-on ("package" "vars"))
      (:file "attachment-mime"    :pathname "attachments/attachment-mime" :depends-on ("package"))
-     (:file "prompt-decoration"  :pathname "prompts/prompt-decoration" :depends-on ("package" "data" "chromadb"))
+     (:file "prompt-decoration"  :pathname "prompts/prompt-decoration" :depends-on ("package" "data" "lisp-vector-store"))
      (:file "request-history"    :pathname "prompts/request-history" :depends-on ("package" "data" "prompt-decoration"))
      (:file "attachments"        :pathname "attachments/attachments" :depends-on ("package" "attachment-paths" "attachment-mime"))
      (:file "payloads"           :pathname "payloads/payloads" :depends-on ("package" "data" "json-utils" "mcp" "attachments" "prompt-decoration" "request-history"))
      (:file "openai-payloads"    :pathname "payloads/openai-payloads" :depends-on ("package" "data" "mcp" "attachments" "prompt-decoration" "request-history" "payloads"))
      (:file "google-payloads"    :pathname "payloads/google-payloads" :depends-on ("package" "data" "mcp" "attachments" "prompt-decoration" "request-history" "payloads"))
      (:file "gemini-payloads"    :pathname "payloads/gemini-payloads" :depends-on ("package" "data" "mcp" "attachments" "prompt-decoration" "request-history" "payloads"))
-     (:file "personas"           :pathname "personas/personas" :depends-on ("package" "logging"))
+     (:file "personas"           :pathname "personas/personas" :depends-on ("package" "logging" "lisp-vector-store"))
      (:file "conversation-constructors" :pathname "core/conversation-constructors" :depends-on ("package" "vars" "data" "logging"))
-     (:file "fact-cards"         :pathname "core/fact-cards" :depends-on ("package" "vars" "data" "logging" "runtime-context" "provider-config" "chromadb" "prompt-decoration" "request-history" "payloads" "conversation-constructors"))
+     (:file "fact-cards"         :pathname "core/fact-cards" :depends-on ("package" "vars" "data" "logging" "runtime-context" "provider-config" "lisp-vector-store" "prompt-decoration" "request-history" "payloads" "conversation-constructors"))
      (:file "persona-spec"       :pathname "personas/persona-spec" :depends-on ("package"))
      (:file "persona-generator"  :pathname "personas/persona-generator" :depends-on ("package" "personas" "persona-spec" "conversation-constructors" "chat"))
      (:file "persona-wizard"     :pathname "personas/persona-wizard" :depends-on ("package" "persona-spec" "persona-generator"))
@@ -100,9 +101,21 @@
      (:file "narc"               :pathname "tools/narc" :depends-on ("package" "attachment-paths" "chat" "facecam"))
      (:file "news-tools"         :pathname "tools/news-tools" :depends-on ("package" "chat"))))))
 
+(defsystem "chatbot/chromadb"
+  :description "A ChromaDB client, and an importer from ChromaDB into the chatbot's own vector store"
+  :depends-on ("chatbot")
+  :components
+  ((:module "chromadb"
+    :pathname "src/chromadb/"
+    :serial t
+    :components
+    ((:file "chromadb")
+     (:file "chroma-store")
+     (:file "import")))))
+
 (defsystem "chatbot/tests"
   :description "FiveAM test suite for the Chatbot framework"
-  :depends-on ("chatbot" "fiveam")
+  :depends-on ("chatbot" "chatbot/chromadb" "fiveam")
   :perform (test-op (operation component)
             (declare (ignore operation component))
             (unless (funcall (find-symbol "RUN-ALL-TESTS" "CHATBOT"))
@@ -124,6 +137,7 @@
      (:file "tests-mcp"         :depends-on ("tests"))
      (:file "tests-agentic-loops" :depends-on ("tests"))
      (:file "tests-chromadb"     :depends-on ("tests"))
+     (:file "tests-vector-store" :depends-on ("tests" "tests-fact-cards"))
      (:file "tests-tts"          :depends-on ("tests"))
      (:file "tests-turns"        :depends-on ("tests"))
      (:file "tests-fact-cards"   :depends-on ("tests"))))))

@@ -1,5 +1,7 @@
 ;;; -*- Lisp -*-
 ;;; chromadb.lisp - Common Lisp bindings for ChromaDB REST API v2
+;;;
+;;; Part of the optional system "chatbot/chromadb". The chatbot itself does not use ChromaDB.
 
 (in-package "CHATBOT")
 
@@ -59,6 +61,7 @@ Does not perform back-off retries to allow for immediate detection when the host
       (:create base)
       (:get (format nil "~A/~A" base collection-param))
       (:delete (format nil "~A/~A" base collection-param))
+      (:count (format nil "~A/~A/count" base collection-param))
       (:add (format nil "~A/~A/add" base collection-param))
       (:get-records (format nil "~A/~A/get" base collection-param))
       (:query (format nil "~A/~A/query" base collection-param))
@@ -135,6 +138,10 @@ Returns t on success, or nil if unavailable."
             (if (eq status :host-unavailable)
                 (values nil :host-unavailable)
                 t))))))
+
+(defun chroma-count (collection-id)
+  "Returns the number of records in the collection identified by COLLECTION-ID (UUID), or nil if unavailable."
+  (chroma-request :get (chroma-api-path :count collection-id)))
 
 (defun chroma-add (collection-id ids &key embeddings metadatas documents)
   "Adds records to the collection identified by COLLECTION-ID (UUID or Name).

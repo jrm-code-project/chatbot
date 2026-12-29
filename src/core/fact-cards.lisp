@@ -1,12 +1,12 @@
 ;;; -*- Lisp -*-
-;;; fact-cards.lisp - per-turn Dense Fact Card distillation and ChromaDB embedding
+;;; fact-cards.lisp - per-turn Dense Fact Card distillation and vector store embedding
 ;;;
 ;;; After a turn is finalized (its live user prompt and the model's full
 ;;; response, including any function calls, are both present in
 ;;; CONVERSATION-MESSAGES), a cheap, fast model distills it into a short,
 ;;; self-contained "Dense Fact Card" -- a few dense sentences capturing the
 ;;; durable facts worth remembering -- which is then embedded into the
-;;; persona's "<persona>_Facts" ChromaDB collection. Generation and embedding
+;;; persona's "<persona>_Facts" vector store collection. Generation and embedding
 ;;; run in a supervised background thread so they never delay the response
 ;;; the user is waiting for.
 
@@ -15,8 +15,8 @@
 (defparameter *fact-cards-enabled-p* t
   "Master kill-switch for post-turn Dense Fact Card generation and embedding.
 When NIL, MAYBE-GENERATE-TURN-FACT-CARD-IN-BACKGROUND returns immediately without checking
-ChromaDB reachability or spawning a background thread. The test suite binds this to NIL so
-ordinary chat-turn tests never race a real background LLM/ChromaDB call against their own
+vector store availability or spawning a background thread. The test suite binds this to NIL so
+ordinary chat-turn tests never race a real background LLM/vector store call against their own
 mocked HTTP response queues.")
 
 (defun fact-card-message-content-string (message)
@@ -76,22 +76,21 @@ mocked HTTP response queues.")
                      (apply-chat-turn-result result conv))))))
 
 (defun persist-turn-fact-card (persona-name a-turn fact-card-text)
-  "Embeds FACT-CARD-TEXT for A-TURN into the PERSONA-NAME \"_Facts\" ChromaDB collection."
-  (when (and persona-name (stringp fact-card-text) (string/= "" fact-card-text) (chroma-alive-p))
+  "Embeds FACT-CARD-TEXT for A-TURN into the PERSONA-NAME \"_Facts\" vector store collection."
+  (when (and persona-name (stringp fact-card-text) (string/= "" fact-card-text) (store-alive? (current-vector-store)))
     (let* ((collection-name (format nil "~A_Facts" (string persona-name)))
-           (collection (or (chroma-get-collection collection-name)
-                           (chroma-create-collection collection-name :get-or-create t))))
+           (collection (ensure-collection (current-vector-store) collection-name)))
       (if (null collection)
-          (log-message :warn "Could not create or get ChromaDB collection"
+          (log-message :warn "Could not create or get vector store collection"
                        :context `(("collection" . ,collection-name)))
           (let* ((collection-id (cdr (assoc :id collection)))
                  (id (format nil "fact-turn-~A" (turn-timestamp a-turn)))
                  (vector (string->embedding-vector fact-card-text :model "gemini-embedding-2"))
                  (metadata `((:turn--timestamp . ,(turn-timestamp a-turn)))))
-            (log-message :info "Persisting turn fact card to ChromaDB"
+            (log-message :info "Persisting turn fact card to the vector store"
                          :context `(("persona" . ,persona-name)
                                     ("turn" . ,(turn-timestamp a-turn))))
-            (chroma-add collection-id (list id)
+            (store-add (current-vector-store) collection-id (list id)
                         :embeddings (list vector)
                         :documents (list fact-card-text)
                         :metadatas (list metadata)))))))
@@ -108,21 +107,21 @@ or NIL when RESULT carries no turn-timestamp metadata."
 
 (defun retrieve-relevant-turn-fact-cards (persona-name query-text &optional (limit 8))
   "Returns up to LIMIT fact-card entries (:turn-timestamp :document :distance)
-from PERSONA-NAME's ChromaDB Facts collection most relevant to QUERY-TEXT by
+from PERSONA-NAME's vector store Facts collection most relevant to QUERY-TEXT by
 cosine similarity, deduplicated by turn timestamp and sorted in ascending
 (chronological) timestamp order, so callers can prepend them chronologically.
-Returns NIL when PERSONA-NAME or QUERY-TEXT is absent, ChromaDB is
-unreachable, or no Facts collection yet exists for this persona."
+Returns NIL when PERSONA-NAME or QUERY-TEXT is absent, the vector store is
+unavailable, or no Facts collection yet exists for this persona."
   (handler-case
-      (when (and persona-name (stringp query-text) (string/= "" query-text) (chroma-alive-p))
+      (when (and persona-name (stringp query-text) (string/= "" query-text) (store-alive? (current-vector-store)))
         (let* ((collection-name (format nil "~A_Facts" (string persona-name)))
-               (collection (chroma-get-collection collection-name)))
+               (collection (store-get-collection (current-vector-store) collection-name)))
           (when collection
             (let* ((collection-id (cdr (assoc :id collection)))
                    (query-vector (string->embedding-vector query-text :model "gemini-embedding-2"))
-                   (query-resp (chroma-query collection-id (list query-vector) :n-results limit))
+                   (query-resp (store-query (current-vector-store) collection-id (list query-vector) :n-results limit))
                    (entries (remove nil (mapcar #'fact-card-query-result->entry
-                                               (extract-chroma-query-results query-resp)))))
+                                               (extract-store-query-results query-resp)))))
               (sort (delete-duplicates entries :key (lambda (entry) (getf entry :turn-timestamp)) :test #'= :from-end t)
                     #'< :key (lambda (entry) (getf entry :turn-timestamp)))))))
     (error (e)
@@ -161,17 +160,17 @@ turn."
 (defun maybe-generate-turn-fact-card-in-background (conversation)
   "Spawns a supervised background thread that distills CONVERSATION's most
 recently completed turn into a Dense Fact Card and embeds it into the
-persona's ChromaDB Facts collection. A no-op when CONVERSATION has no
-persona identity, no completed turns, ChromaDB is unreachable, or
-*FACT-CARDS-ENABLED-P* is NIL. The ChromaDB reachability check runs
+persona's vector store Facts collection. A no-op when CONVERSATION has no
+persona identity, no completed turns, the vector store is unavailable, or
+*FACT-CARDS-ENABLED-P* is NIL. The vector store availability check runs
 synchronously, under the caller's own active runtime context, so tests
-and environments without ChromaDB (or without network mocks wired into a
+and environments without a vector store (or without network mocks wired into a
 background thread) never spawn a thread or attempt any I/O."
   (let* ((bot (conversation-chatbot conversation))
          (persona-name (chatbot-persona-name bot))
          (a-turn (car (last (conversation-turns conversation)))))
     (when (and *fact-cards-enabled-p* persona-name a-turn (turn-timestamp a-turn)
-               (memory-rag-supported? bot) (chroma-alive-p))
+               (memory-rag-supported? bot) (store-alive? (current-vector-store)))
       (let* ((captured-context (resolve-runtime-context nil))
              (thread (make-thread-inheriting-streams
                      (lambda ()

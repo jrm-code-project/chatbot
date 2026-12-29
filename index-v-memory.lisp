@@ -1,5 +1,5 @@
 ;;; -*- Lisp -*-
-;;; index-v-memory.lisp - Script to sync V's knowledge graph observations to ChromaDB V_Memory collection
+;;; index-v-memory.lisp - Script to sync V's knowledge graph observations to the vector store V_Memory collection
 
 (let ((quicklisp-init (merge-pathnames "quicklisp/setup.lisp" (user-homedir-pathname))))
   (when (probe-file quicklisp-init)
@@ -102,15 +102,14 @@ Items to analyze:
 
 (defun run-indexing ()
   "Main function to coordinate V knowledge graph memory indexing."
-  (format t "Checking if ChromaDB is running...~%")
+  (format t "Checking if the vector store is available...~%")
   (finish-output)
-  (if (not (chroma-alive-p))
+  (if (not (store-alive? (current-vector-store)))
       (progn
-        (format t "ChromaDB is not running on ~A:~D. Skipping V_Memory indexing.~%"
-                *chroma-host* *chroma-port*)
+        (format t "The vector store is not available. Skipping V_Memory indexing.~%")
         (finish-output)
         (uiop:quit 0))
-      (format t "ChromaDB is running! Proceeding with indexing.~%"))
+      (format t "The vector store is available. Proceeding with indexing.~%"))
 
   (let* ((persona-dir (resolve-persona-directory "V"))
          (memory-json-path (persona-memory-json-path persona-dir))
@@ -158,8 +157,7 @@ Items to analyze:
 
           (let ((sentences-list (construct-complete-sentences-batched batch))
                 (collection-name "V_Memory")
-                (collection (or (chroma-get-collection "V_Memory")
-                                (chroma-create-collection "V_Memory" :get-or-create t))))
+                (collection (ensure-collection (current-vector-store) "V_Memory")))
             (format t "done.~%")
             (finish-output)
 
@@ -186,7 +184,7 @@ Items to analyze:
                               entity-name fact sentence)
                       (finish-output)
                       (multiple-value-bind (response status)
-                          (chroma-add collection-id (list id)
+                          (store-add (current-vector-store) collection-id (list id)
                                       :embeddings (list vector)
                                       :documents (list sentence)
                                       :metadatas (list metadata))
@@ -202,7 +200,7 @@ Items to analyze:
           ;; Respect Gemini API rate limit by pausing briefly between batches
           (sleep 1.0)))
 
-    (format t "Successfully completed indexing of all ~D knowledge graph memories into ChromaDB collection V_Memory!~%" total)
+    (format t "Successfully completed indexing of all ~D knowledge graph memories into the vector store collection V_Memory!~%" total)
     (finish-output)
     (uiop:quit 0)))))
 

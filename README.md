@@ -107,6 +107,31 @@ the full set.
 
 `persona-wizard` is a guided questionnaire that builds the spec interactively: how to address you, the persona's name, a one-line concept ("a goth chick", "a stuffy British butler"), and an adult age (21–121, `indeterminate`, or a descriptive string for ancient non-humans — never a child). The concept selects an archetype whose traits become the defaults for the follow-up questions (non-human concepts skip education/class and ask where they come from), and it ends by eliciting a quirk. `(persona-wizard :generate-p t)` offers to generate the files afterwards.
 
+## Persona Memory (the Vector Store)
+
+Google personas recall diary entries, memories and past turns by meaning. The embeddings live in a vector store written in Lisp, the separate system [`vector-db`](../vector-db), which ASDF must be able to find; nothing needs to be running besides the chatbot. Each persona has up to four collections: `<Name>_Diary`, `<Name>_Memory`, `<Name>_Facts` and `<Name>_Skills`.
+
+The store is the directory `~/.chatbot/data/vectors/`, or whatever `CHATBOT_VECTOR_STORE_DIR` names. To back it up, copy the directory. Several chatbot processes can use it at once.
+
+```commonlisp
+(store-list-collections (current-vector-store))
+(store-get (current-vector-store) "V_Memory" :where '((:entity . "V")) :limit 5)
+(store-query (current-vector-store) "V_Diary" (list (string->embedding-vector "a rainy day" :model "gemini-embedding-2"))
+             :n-results 3)
+```
+
+The filters `:where` and `:where-document` use ChromaDB's operators (`$gt`, `$in`, `$or`, `$contains`, ...). When an operation fails, it logs a warning and returns `NIL` and `:error`. `*diary-relevance-threshold*` and `*memory-relevance-threshold*` limit how distant a recalled entry may be.
+
+### Importing from ChromaDB
+
+Earlier versions kept this data on a ChromaDB server. With that server running:
+
+```
+sbcl --non-interactive --load import-chromadb.lisp
+```
+
+This only reads from the server, and skips records that are already in the store, so it can be repeated. The client and `import-chromadb!` are a separate system, `chatbot/chromadb`; the chatbot does not load it.
+
 ## Interacting with Personas
 
 ### `new-chat-persona`

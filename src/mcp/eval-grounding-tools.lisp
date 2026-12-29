@@ -444,7 +444,7 @@
                  :reason (format nil "narcCalibrate failed: ~A" e)))))))
 
 (defun execute-query-memory-tool (bot arguments tool-name)
-  "Runs the built-in queryMemory tool, proactively querying BOT's persona-scoped ChromaDB
+  "Runs the built-in queryMemory tool, proactively querying BOT's persona-scoped vector store
 Memory collection (the same vector database consulted automatically before each prompt)
 for the top 3 semantic matches to the given query."
   (let ((persona (chatbot-persona-name bot)))
