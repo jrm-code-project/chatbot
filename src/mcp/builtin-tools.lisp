@@ -90,7 +90,9 @@
     (:input-schema . ((:type . "object")
                       (:properties . (("args" . ((:type . "array")
                                                  (:items . ((:type . "string")))
-                                                 (:description . "Array of argument strings to pass to the git executable (e.g. [\"status\"], [\"diff\"], [\"commit\", \"-m\", \"msg\"]).")))))
+                                                 (:description . "Array of argument strings to pass to the git executable (e.g. [\"status\"], [\"diff\"], [\"commit\", \"-m\", \"msg\"]).")))
+                                      ("timeoutSeconds" . ((:type . "integer")
+                                                           (:description . "Optional time limit in seconds, after which the process is killed (default 120, maximum 600).")))))
                       (:required . ("args"))))))
 
 (defun builtin-eval-tool ()

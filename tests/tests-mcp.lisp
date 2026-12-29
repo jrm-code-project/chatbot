@@ -3096,6 +3096,20 @@ New Line 3")))
       (fiveam:is-true (search "before" result)))
     (fiveam:is (< (/ (- (get-internal-real-time) start) internal-time-units-per-second) 20))))
 
+(fiveam:test test-git-call-tool-times-out
+  "gitCall reports its output and exit code, and is killed when it runs too long."
+  (flet ((git (&rest arguments)
+           (execute-chatbot-tool (make-instance 'chatbot :enable-git-tools-p t)
+                                 :built-in "gitCall" arguments)))
+    (let ((result (git '("args" . ("--version")))))
+      (fiveam:is-true (search "Exit Code: 0" result))
+      (fiveam:is-true (search "git version" result)))
+    (let ((start (get-internal-real-time)))
+      (fiveam:is-true (search "timed out and was killed after 1 second)"
+                              (git '("args" . ("-c" "alias.nap=!sleep 30" "nap"))
+                                   '("timeoutSeconds" . 1))))
+      (fiveam:is (< (/ (- (get-internal-real-time) start) internal-time-units-per-second) 15)))))
+
 (fiveam:test test-command-timeout-kills-child-processes
   "Killing a timed-out shell command also kills the process that the shell started."
   (when (uiop:os-windows-p)

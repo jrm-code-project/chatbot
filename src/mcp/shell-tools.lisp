@@ -27,11 +27,11 @@ UTF-8 mode is on, because the default Windows code page is not decodable by Lisp
   (list* *python-program* "-X" "utf8" args))
 
 (defparameter *command-tool-timeout-seconds* 120
-  "How long a shell, powershell or python tool call may run before it is killed, when the
+  "How long a shell, powershell, python or gitCall tool call may run before it is killed, when the
 call does not say.")
 
 (defparameter *command-tool-maximum-timeout-seconds* 600
-  "The longest timeout that a shell, powershell or python tool call may ask for.")
+  "The longest timeout that a shell, powershell, python or gitCall tool call may ask for.")
 
 (defun command-tool-timeout (arguments tool-name)
   "Returns the timeout in seconds for a tool call: the optional timeoutSeconds in
@@ -103,6 +103,13 @@ is interrupted. Output goes through files, so a full pipe cannot block the proce
         (delete-released-file! stdout-file)
         (delete-released-file! stderr-file)))))
 
+(defun command-exit-description (exit-code timeout)
+  "Returns the exit status to report for a command run with TIMEOUT. EXIT-CODE is NIL
+when the command was killed for running too long."
+  (if exit-code
+      (princ-to-string exit-code)
+      (format nil "none (timed out and was killed after ~D second~:P)" timeout)))
+
 (defun run-approved-command (bot tool-name label command command-line timeout)
   "Runs COMMAND-LINE for TOOL-NAME for at most TIMEOUT seconds, after checking that BOT
 may run shell commands and that the user approves COMMAND, its readable form. A
@@ -133,8 +140,7 @@ the interpreter in the returned report."
                                "STDERR:~%"
                                "~A~]")
               label command (namestring dir)
-              (or exit-code
-                  (format nil "none (timed out and was killed after ~D second~:P)" timeout))
+              (command-exit-description exit-code timeout)
               (and (string/= stdout "") stdout)
               (and (string/= stderr "") stderr)))))
 

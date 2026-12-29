@@ -19,23 +19,20 @@
            :tool-name tool-name
            :reason "Git tool is not enabled."))
   (let* ((args (git-call-arguments arguments))
+         (timeout (command-tool-timeout arguments tool-name))
          (dir (or (chatbot-scoped-directory bot)
                   (namestring (uiop:getcwd)))))
     (multiple-value-bind (stdout stderr exit-code)
-        (uiop:run-program (cons "git" args)
-                          :directory dir
-                          :output :string
-                          :error-output :string
-                          :ignore-error-status t)
+        (run-program-with-timeout (cons "git" args) dir timeout)
       (format nil (concatenate 'string
                                "~&[Git Executed]~%"
                                "Command: git ~{~A ~}~%"
                                "Directory: ~A~%"
-                               "Exit Code: ~D~@[~%"
+                               "Exit Code: ~A~@[~%"
                                "STDOUT:~%"
                                "~A~]~@[~%"
                                "STDERR:~%"
                                "~A~]")
-              args dir exit-code
+              args dir (command-exit-description exit-code timeout)
               (and (string/= stdout "") stdout)
               (and (string/= stderr "") stderr)))))
