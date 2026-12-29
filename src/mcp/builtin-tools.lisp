@@ -108,7 +108,9 @@
     (:description . "Executes a system shell command and returns the output (stdout, stderr, exit code).")
     (:input-schema . ((:type . "object")
                       (:properties . (("command" . ((:type . "string")
-                                                    (:description . "The shell command string to execute.")))))
+                                                    (:description . "The shell command string to execute.")))
+                                      ("timeoutSeconds" . ((:type . "integer")
+                                                           (:description . "Optional time limit in seconds, after which the process is killed (default 120, maximum 600).")))))
                       (:required . ("command"))))))
 
 (defun builtin-powershell-tool ()
@@ -117,7 +119,9 @@
     (:description . "Executes a PowerShell command or script and returns the output (stdout, stderr, exit code).")
     (:input-schema . ((:type . "object")
                       (:properties . (("command" . ((:type . "string")
-                                                    (:description . "The PowerShell command or multi-line script text to execute.")))))
+                                                    (:description . "The PowerShell command or multi-line script text to execute.")))
+                                      ("timeoutSeconds" . ((:type . "integer")
+                                                           (:description . "Optional time limit in seconds, after which the process is killed (default 120, maximum 600).")))))
                       (:required . ("command"))))))
 
 (defun builtin-python-tool ()
@@ -127,7 +131,9 @@
     (:input-schema . ((:type . "object")
                       (:properties . (("args" . ((:type . "array")
                                                  (:items . ((:type . "string")))
-                                                 (:description . "Array of argument strings to pass to the interpreter, without shell quoting (e.g. [\"-c\", \"print(1 + 1)\"], [\"script.py\", \"input.txt\"], [\"-m\", \"json.tool\", \"data.json\"]). Code after -c may span several lines.")))))
+                                                 (:description . "Array of argument strings to pass to the interpreter, without shell quoting (e.g. [\"-c\", \"print(1 + 1)\"], [\"script.py\", \"input.txt\"], [\"-m\", \"json.tool\", \"data.json\"]). Code after -c may span several lines.")))
+                                      ("timeoutSeconds" . ((:type . "integer")
+                                                           (:description . "Optional time limit in seconds, after which the process is killed (default 120, maximum 600).")))))
                       (:required . ("args"))))))
 
 (defun builtin-web-search-tool ()

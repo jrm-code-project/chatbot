@@ -26,11 +26,88 @@ escape codes are turned off (Windows PowerShell has no $PSStyle)."
 UTF-8 mode is on, because the default Windows code page is not decodable by Lisp."
   (list* *python-program* "-X" "utf8" args))
 
-(defun run-approved-command (bot tool-name label command command-line)
-  "Runs COMMAND-LINE for TOOL-NAME, after checking that BOT may run shell commands and
-that the user approves COMMAND, its readable form. A COMMAND-LINE string goes through
-the system shell; a list is run directly. LABEL names the interpreter in the returned
-report."
+(defparameter *command-tool-timeout-seconds* 120
+  "How long a shell, powershell or python tool call may run before it is killed, when the
+call does not say.")
+
+(defparameter *command-tool-maximum-timeout-seconds* 600
+  "The longest timeout that a shell, powershell or python tool call may ask for.")
+
+(defun command-tool-timeout (arguments tool-name)
+  "Returns the timeout in seconds for a tool call: the optional timeoutSeconds in
+ARGUMENTS, limited to *COMMAND-TOOL-MAXIMUM-TIMEOUT-SECONDS*, or the default."
+  (multiple-value-bind (foundp value) (builtin-tool-argument arguments "timeoutSeconds" :timeout-seconds)
+    (if (and foundp value)
+        (let ((seconds (normalize-builtin-tool-integer-argument value "timeoutSeconds" tool-name)))
+          (unless (plusp seconds)
+            (error 'mcp-tool-execution-error
+                   :tool-name tool-name
+                   :reason "timeoutSeconds must be positive."))
+          (min seconds *command-tool-maximum-timeout-seconds*))
+        *command-tool-timeout-seconds*)))
+
+(defun kill-process-tree! (process)
+  "Kills PROCESS. On Windows its descendants are killed too, since a shell's children
+would otherwise outlive it."
+  (when (uiop:os-windows-p)
+    (ignore-errors
+     (uiop:run-program (list "taskkill" "/T" "/F" "/PID"
+                             (princ-to-string (uiop:process-info-pid process)))
+                       :ignore-error-status t)))
+  (when (uiop:process-alive-p process)
+    (ignore-errors (uiop:terminate-process process :urgent t))))
+
+(defun wait-for-process (process timeout)
+  "Waits up to TIMEOUT seconds for PROCESS to finish. Returns its exit code, or NIL when
+it is still running."
+  (let ((deadline (+ (get-internal-real-time) (* timeout internal-time-units-per-second))))
+    (let next ()
+      (cond ((not (uiop:process-alive-p process)) (uiop:wait-process process))
+            ((>= (get-internal-real-time) deadline) nil)
+            (t (sleep 0.02)
+               (next))))))
+
+(defun delete-released-file! (file)
+  "Deletes FILE, trying for up to three seconds, since on a busy Windows machine a file can
+stay locked for a second or more after the process that wrote it exits. Gives up silently
+after that: a background process left by the command may hold FILE open for as long as it
+runs."
+  (let ((deadline (+ (get-internal-real-time) (* 3 internal-time-units-per-second))))
+    (let next ()
+      (unless (or (ignore-errors (delete-file file))
+                  (>= (get-internal-real-time) deadline))
+        (sleep 0.02)
+        (next)))))
+
+(defun run-program-with-timeout (command-line directory timeout)
+  "Runs COMMAND-LINE in DIRECTORY for at most TIMEOUT seconds. A string goes through the
+system shell; a list is run directly. Returns the standard output, the error output and
+the exit code. The exit code is NIL when the process was killed for running too long; the
+output is then what it wrote until that point. The process is also killed when the wait
+is interrupted. Output goes through files, so a full pipe cannot block the process."
+  (uiop:with-temporary-file (:pathname stdout-file :keep t)
+    (uiop:with-temporary-file (:pathname stderr-file :keep t)
+      (unwind-protect
+           (let* ((process (uiop:launch-program command-line
+                                                :directory directory
+                                                :force-shell (stringp command-line)
+                                                :output stdout-file
+                                                :error-output stderr-file))
+                  (exit-code (unwind-protect (wait-for-process process timeout)
+                               (when (uiop:process-alive-p process)
+                                 (kill-process-tree! process)
+                                 (uiop:wait-process process)))))
+             (flet ((contents (file)
+                      (uiop:read-file-string file :external-format '(:utf-8 :replacement #\?))))
+               (values (contents stdout-file) (contents stderr-file) exit-code)))
+        (delete-released-file! stdout-file)
+        (delete-released-file! stderr-file)))))
+
+(defun run-approved-command (bot tool-name label command command-line timeout)
+  "Runs COMMAND-LINE for TOOL-NAME for at most TIMEOUT seconds, after checking that BOT
+may run shell commands and that the user approves COMMAND, its readable form. A
+COMMAND-LINE string goes through the system shell; a list is run directly. LABEL names
+the interpreter in the returned report."
   (unless (chatbot-enable-shell-p bot)
     (error 'mcp-tool-execution-error
            :tool-name tool-name
@@ -45,22 +122,19 @@ report."
                         approval
                         (format nil "~A command execution denied by user." label)))))
     (multiple-value-bind (stdout stderr exit-code)
-        (uiop:run-program command-line
-                          :directory dir
-                          :force-shell (stringp command-line)
-                          :output :string
-                          :error-output :string
-                          :ignore-error-status t)
+        (run-program-with-timeout command-line dir timeout)
       (format nil (concatenate 'string
                                "~&[~A Executed]~%"
                                "Command: ~A~%"
                                "Directory: ~A~%"
-                               "Exit Code: ~D~@[~%"
+                               "Exit Code: ~A~@[~%"
                                "STDOUT:~%"
                                "~A~]~@[~%"
                                "STDERR:~%"
                                "~A~]")
-              label command (namestring dir) exit-code
+              label command (namestring dir)
+              (or exit-code
+                  (format nil "none (timed out and was killed after ~D second~:P)" timeout))
               (and (string/= stdout "") stdout)
               (and (string/= stderr "") stderr)))))
 
@@ -74,12 +148,14 @@ report."
 (defun execute-shell-tool (bot arguments tool-name)
   "Runs the built-in shell tool."
   (let ((command (command-tool-argument arguments tool-name)))
-    (run-approved-command bot tool-name "Shell" command command)))
+    (run-approved-command bot tool-name "Shell" command command
+                          (command-tool-timeout arguments tool-name))))
 
 (defun execute-powershell-tool (bot arguments tool-name)
   "Runs the built-in powershell tool."
   (let ((command (command-tool-argument arguments tool-name)))
-    (run-approved-command bot tool-name "PowerShell" command (powershell-command-line command))))
+    (run-approved-command bot tool-name "PowerShell" command (powershell-command-line command)
+                          (command-tool-timeout arguments tool-name))))
 
 (defun execute-python-tool (bot arguments tool-name)
   "Runs the built-in python tool."
@@ -91,4 +167,5 @@ report."
                :reason "args must not be empty; interactive Python is not available."))
       (run-approved-command bot tool-name "Python"
                             (uiop:escape-command (cons *python-program* args))
-                            (python-command-line args)))))
+                            (python-command-line args)
+                            (command-tool-timeout arguments tool-name)))))

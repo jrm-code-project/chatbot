@@ -3082,6 +3082,41 @@ New Line 3")))
     (fiveam:is (string= "python" (first asked)))
     (fiveam:is-true (search "print(1)" (second asked)))))
 
+(fiveam:test test-command-tools-time-out
+  "A call that runs too long is killed, and reports what it printed until then."
+  (let* ((*bypass-shell-approval-p* t)
+         (*command-tool-timeout-seconds* 2)
+         (code "import time; print('before', flush=True); time.sleep(30)")
+         (start (get-internal-real-time)))
+    (dolist (result (list (run-test-python-tool (vector "-c" code))
+                          (execute-chatbot-tool (make-instance 'chatbot :enable-shell-p t)
+                                                :built-in "shell"
+                                                `(("command" . ,(format nil "python -c \"~A\"" code))))))
+      (fiveam:is-true (search "timed out and was killed after 2 seconds" result))
+      (fiveam:is-true (search "before" result)))
+    (fiveam:is (< (/ (- (get-internal-real-time) start) internal-time-units-per-second) 20))))
+
+(fiveam:test test-command-timeout-kills-child-processes
+  "Killing a timed-out shell command also kills the process that the shell started."
+  (when (uiop:os-windows-p)
+    (uiop:with-temporary-file (:pathname marker :keep t)
+      (delete-file marker)
+      (run-program-with-timeout
+       (format nil "python -c \"import time; time.sleep(3); open(r'~A', 'w')\""
+               (uiop:native-namestring marker))
+       (uiop:getcwd) 1)
+      (sleep 3)
+      (fiveam:is-false (probe-file marker)))))
+
+(fiveam:test test-command-tool-timeout-argument
+  "timeoutSeconds is optional, limited to the maximum, and must be a positive integer."
+  (flet ((timeout (value) (command-tool-timeout (list (cons "timeoutSeconds" value)) "shell")))
+    (fiveam:is (= *command-tool-timeout-seconds* (command-tool-timeout '() "shell")))
+    (fiveam:is (= 5 (timeout 5)))
+    (fiveam:is (= *command-tool-maximum-timeout-seconds* (timeout 1000000)))
+    (fiveam:signals mcp-tool-execution-error (timeout 0))
+    (fiveam:signals mcp-tool-execution-error (timeout "soon"))))
+
 (defmacro qwerty-test (name &body body)
   "Defines a FiveAM test that runs with the Narc keyboard layout set to QWERTY."
   `(fiveam:test ,name
