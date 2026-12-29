@@ -109,7 +109,7 @@ the full set.
 
 ## Persona Memory (the Vector Store)
 
-Google personas recall diary entries, memories and past turns by meaning. The embeddings live in a vector store written in Lisp, the separate system [`vector-db`](../vector-db), which ASDF must be able to find; nothing needs to be running besides the chatbot. Each persona has up to four collections: `<Name>_Diary`, `<Name>_Memory`, `<Name>_Facts` and `<Name>_Skills`.
+Google personas recall diary entries, memories and past turns by meaning. The embeddings live in a vector store written in Lisp, the separate system [`vector-db`](https://github.com/jrm-code-project/vector-db), which ASDF must be able to find; nothing needs to be running besides the chatbot. Each persona has up to four collections: `<Name>_Diary`, `<Name>_Memory`, `<Name>_Facts` and `<Name>_Skills`.
 
 The store is the directory `~/.chatbot/data/vectors/`, or whatever `CHATBOT_VECTOR_STORE_DIR` names. To back it up, copy the directory. Several chatbot processes can use it at once.
 
