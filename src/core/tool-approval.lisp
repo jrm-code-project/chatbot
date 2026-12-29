@@ -56,9 +56,9 @@ typed something other than a plain yes/no response."
   "Prompts the user to approve executing COMMAND for TOOL-NAME.
 Returns T when approved, NIL when denied, or a hint string when the user
 typed something other than a plain yes/no response."
-  (declare (ignore bot tool-name))
+  (declare (ignore bot))
   (or *bypass-shell-approval-p*
-      (read-approval-response "Run this shell command ~S?" command)))
+      (read-approval-response "Run this ~A command ~S?" tool-name command)))
 
 (defparameter *shell-approval-function* #'default-shell-approval-function
   "Function used to approve running a specific shell command for the shell tool.")

@@ -3010,6 +3010,46 @@ New Line 3")))
                             "shell"
                             '(("command" . "echo hello"))))))
 
+(fiveam:test test-powershell-command-line
+  "The command is passed as one argument, after the switch to UTF-8 output."
+  (let* ((*powershell-program* "some-powershell")
+         (command-line (powershell-command-line "Get-Date")))
+    (fiveam:is (equal '("some-powershell" "-NoProfile" "-NonInteractive" "-Command") (butlast command-line)))
+    (fiveam:is (alexandria:ends-with-subseq "; Get-Date" (first (last command-line))))))
+
+(fiveam:test test-execute-chatbot-tool-powershell-disabled-or-denied
+  "The powershell tool needs both :ENABLE-SHELL-P and the user's approval."
+  (flet ((run (enabled-p)
+           (execute-chatbot-tool (make-instance 'chatbot :enable-shell-p enabled-p)
+                                 :built-in "powershell" '(("command" . "exit 0")))))
+    (let ((*bypass-shell-approval-p* t))
+      (fiveam:signals mcp-tool-execution-error (run nil)))
+    (let ((*shell-approval-function* (constantly nil)))
+      (fiveam:signals mcp-tool-execution-error (run t)))))
+
+(when (uiop:os-windows-p)
+  (fiveam:test test-execute-chatbot-tool-powershell-success
+    "Quotes, newlines, non-ASCII output, stderr and the exit code all survive."
+    (let* ((*bypass-shell-approval-p* t)
+           (command (format nil "Write-Output \"a  b\"~%[string][char]0x3BB~%[Console]::Error.WriteLine('oops')~%exit 7"))
+           (result (execute-chatbot-tool (make-instance 'chatbot :enable-shell-p t)
+                                         :built-in "powershell"
+                                         (list (cons "command" command))))
+           (output (subseq result (or (search "Exit Code: 7" result) (length result)))))
+      (fiveam:is-true (search "[PowerShell Executed]" result))
+      (fiveam:is-true (search "a  b" output))
+      (fiveam:is-true (find (code-char #x3BB) output))
+      (fiveam:is-true (search "oops" output))))
+
+  (fiveam:test test-execute-chatbot-tool-powershell-errors-have-no-color-codes
+    "A PowerShell error is reported as plain text."
+    (let* ((*bypass-shell-approval-p* t)
+           (result (execute-chatbot-tool (make-instance 'chatbot :enable-shell-p t)
+                                         :built-in "powershell"
+                                         '(("command" . "Get-Item ./no-such-file")))))
+      (fiveam:is-true (search "no-such-file' because" result))
+      (fiveam:is-false (find (code-char 27) result)))))
+
 (defmacro qwerty-test (name &body body)
   "Defines a FiveAM test that runs with the Narc keyboard layout set to QWERTY."
   `(fiveam:test ,name

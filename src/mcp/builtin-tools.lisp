@@ -111,6 +111,15 @@
                                                     (:description . "The shell command string to execute.")))))
                       (:required . ("command"))))))
 
+(defun builtin-powershell-tool ()
+  "Returns the built-in powershell tool definition."
+  '((:name . "powershell")
+    (:description . "Executes a PowerShell command or script and returns the output (stdout, stderr, exit code).")
+    (:input-schema . ((:type . "object")
+                      (:properties . (("command" . ((:type . "string")
+                                                    (:description . "The PowerShell command or multi-line script text to execute.")))))
+                      (:required . ("command"))))))
+
 (defun builtin-web-search-tool ()
   "Returns the built-in webSearch tool definition."
   '((:name . "webSearch")
@@ -608,7 +617,8 @@
         (when (chatbot-enable-eval-p bot)
           (push (cons :built-in (builtin-eval-tool)) tools))
         (when (chatbot-enable-shell-p bot)
-          (push (cons :built-in (builtin-shell-tool)) tools))
+          (push (cons :built-in (builtin-shell-tool)) tools)
+          (push (cons :built-in (builtin-powershell-tool)) tools))
         (when (chatbot-filesystem-tools-p bot)
           (unless (chatbot-filesystem-read-only-p bot)
             (push (cons :built-in (builtin-delete-file-tool)) tools)
