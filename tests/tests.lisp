@@ -116,6 +116,21 @@ existing RUN-ALL-TESTS contract while using FiveAM's public result API."
     (and successfulp
          (null skipped-tests))))
 
+(defun call-with-temporary-minions-directory (thunk)
+  "Calls THUNK with minion checkpoints directed to a new temporary directory, which is
+deleted afterwards, so that tests never touch the user's real checkpoints. The name is
+unique, so that test runs in separate processes do not collide."
+  (let* ((directory (uiop:ensure-directory-pathname
+                     (merge-pathnames (format nil "chatbot-test-minions-~36R"
+                                              (random (expt 36 12) (make-random-state t)))
+                                      (uiop:default-temporary-directory))))
+         (*minions-data-directory* directory))
+    (ensure-directories-exist directory)
+    (unwind-protect (funcall thunk)
+      ;; A leftover temporary directory is not worth failing the test run for.
+      (ignore-errors
+       (uiop:delete-directory-tree directory :validate t :if-does-not-exist :ignore)))))
+
 (setf (fdefinition 'run-all-tests)
       (lambda ()
         "Utility to run the chatbot-suite tests and return results."
@@ -139,7 +154,8 @@ existing RUN-ALL-TESTS contract while using FiveAM's public result API."
               ;; response queues. Individual tests may locally shadow
               ;; *fact-cards-enabled-p* to exercise the feature with their own mocks.
               (*fact-cards-enabled-p* nil))
-          (let ((results (fiveam:run 'chatbot-suite)))
+          (let ((results (call-with-temporary-minions-directory
+                          (lambda () (fiveam:run 'chatbot-suite)))))
             (fiveam:explain! results)
             (test-results-passed-p results)))))
 
