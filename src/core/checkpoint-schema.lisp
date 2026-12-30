@@ -136,21 +136,49 @@ flat plist in that case, which would error (or silently misread content)."
     ((string-equal raw-policy "off") :off)
     (t nil)))
 
+(defun decode-persisted-messages (text)
+  "Returns the messages in TEXT, the JSON text of a checkpoint, as alists whose keys are the very strings
+in TEXT, with arrays as vectors and an empty object as EMPTY-JSON-OBJECT. A tool's arguments have names of
+its own choosing, and the usual translation to keywords and back does not preserve them all."
+  (let ((end-of-object cl-json:*end-of-object-handler*))
+    (cl-json:bind-custom-vars (:end-of-object (lambda ()
+                                                (or (cl:funcall end-of-object) (empty-json-object))))
+      (let ((cl-json:*json-identifier-name-to-lisp* #'identity)
+            (cl-json:*identifier-name-to-key* #'identity)
+            (cl-json:*json-array-type* 'vector))
+        (persisted-state-field (coerce (cl-json:decode-json-from-string text) 'list) "messages")))))
+
+(defun parse-persisted-conversation-state (text)
+  "Returns TEXT, the JSON text of a checkpoint, as the state that DECODE-PERSISTED-CONVERSATION-STATE takes."
+  (list* "messages" (decode-persisted-messages text)
+         (cl-json:decode-json-from-string text)))
+
 (defun normalize-persisted-message (msg)
-  "Returns MSG normalized to the internal role/content alist shape, preserving
-the turn tag when present so turn timestamps survive a checkpoint round-trip."
-  (let ((turn-timestamp (persisted-message-field msg :turn "turn")))
-    (append (list (cons "role" (persisted-message-field msg :role "role"))
-                  (cons "content" (persisted-message-field msg :content "content")))
-            (when turn-timestamp
-              (list (cons "turn" turn-timestamp))))))
+  "Returns MSG normalized to the internal alist shape. The turn tag and the tool calls and results, which
+Google's messages have in \"parts\" and OpenAI's in fields of their own, are kept when present."
+  (let* ((msg (if (vectorp msg) (coerce msg 'list) msg))
+         (content (persisted-message-field msg :content "content"))
+         (extras (remove nil
+                         (mapcar (lambda (key)
+                                   (cons key (persisted-message-field msg (make-keyword (string-upcase key)) key)))
+                                 '("parts" "tool_calls" "tool_call_id" "name" "turn"))
+                         :key #'cdr)))
+    (flet ((extra? (key) (assoc key extras :test #'string=)))
+      (append (list (cons "role" (persisted-message-field msg :role "role")))
+              (unless (extra? "parts")
+                ;; a message of tool calls has no text, which is written as null or "nil"
+                (list (cons "content" (if (or (eq content +json-null+)
+                                              (and (extra? "tool_calls") (equal content "nil")))
+                                          nil
+                                          content))))
+              extras))))
 
 (defun normalize-persisted-history (messages)
-  "Returns MESSAGES normalized to the internal role/content alist shape,
+  "Returns the list of MESSAGES, a list or vector, normalized to the internal alist shape,
 backfilling any legacy messages that predate turn tagging."
-  (if (and messages (listp messages))
-      (backfill-message-turn-timestamps (mapcar #'normalize-persisted-message messages))
-      nil))
+  (if (or (stringp messages) (not (typep messages 'sequence)))
+      nil
+      (backfill-message-turn-timestamps (map 'list #'normalize-persisted-message messages))))
 
 (defun recovery-handshake-message ()
   "Returns the synthetic crash-recovery handshake message."

@@ -77,6 +77,16 @@
   (append (list (openai-assistant-tool-call-message tool-calls))
           ordered-tool-responses))
 
+(defun openai-tool-recursion-request-message (message)
+  "Returns MESSAGE, one of the messages of a tool-recursion round, as it is sent to the provider. Its content
+is normalized as BUILD-OPENAI-REQUEST-MESSAGES does on later turns, because the NIL content of a message that
+only calls tools would be encoded as the string \"nil\"."
+  (mapcar (lambda (field)
+            (if (string= (car field) "content")
+                (cons "content" (openai-normalize-message-content (cdr field)))
+                field))
+          (message-without-turn-tag message)))
+
 (defun openai-tool-recursion-state (bot conversation outcome recursive-history recursion-messages)
   "Returns the next OpenAI request state after one tool-recursion round."
   (openai-request-state bot
@@ -86,7 +96,8 @@
                         (getf outcome :effective-generation-config)
                         :history-messages recursive-history
                         :request-messages (append (getf outcome :request-messages)
-                                                  (messages-without-turn-tags recursion-messages))))
+                                                  (mapcar #'openai-tool-recursion-request-message
+                                                          recursion-messages))))
 
 (defun continue-openai-provider-tool-recursion (bot conversation outcome next-depth step)
   "Continues the OpenAI-compatible turn loop after the model requested tool execution."

@@ -1618,8 +1618,8 @@ RESPOND returns for it."
               (conversation-chatbot
                (instantiate-conversation-from-restored-state
                 (decode-persisted-conversation-state
-                 (cl-json:decode-json-from-string
-                  (cl-json:encode-json-to-string (conversation-persistence-state conversation)))
+                 (parse-persisted-conversation-state
+                  (encode-persisted-conversation-state (conversation-persistence-state conversation)))
                  :runtime-context context))))))
       (fiveam:is (eq :medium (chatbot-thinking-level (clone-chatbot (conversation-chatbot conversation)))))
       (fiveam:is (eq :medium (restored-level conversation)))

@@ -2182,6 +2182,10 @@ program; it is offered to the model even though the PotPlayer script is not ther
          (mock-minions-dir (merge-pathnames "data/minions/" mock-home))
          (parent-conv (new-chat :backend :gemini :persona-name "Top-Boss"))
          (bot (conversation-chatbot parent-conv))
+         (context (chatbot-runtime-context bot))
+         (original-active-conversation (current-active-conversation context))
+         (original-active-planner (current-active-planner context))
+         (original-parent-conversation (current-active-planner-parent-conversation context))
          (*minions-data-directory* mock-minions-dir))
     (ensure-directories-exist mock-minions-dir)
     (unwind-protect
@@ -2213,6 +2217,10 @@ program; it is offered to the model even though the PotPlayer script is not ther
                                 (current-active-planner-parent-conversation fresh-context)))
                  (fiveam:is (not (null entry)))
                  (fiveam:is (eq :planner (runtime-worker-entry-kind entry)))))))
+      ;; or every later chat in this context would be routed to the planner
+      (setf (current-active-conversation context) original-active-conversation
+            (current-active-planner context) original-active-planner
+            (current-active-planner-parent-conversation context) original-parent-conversation)
       (when (uiop:directory-exists-p mock-home)
         (uiop:delete-directory-tree mock-home :validate t)))))
 

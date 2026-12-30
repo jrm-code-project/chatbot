@@ -27,7 +27,7 @@
     ((:file "package"            :pathname "core/package")
      (:file "backend-registry"   :pathname "core/backend-registry" :depends-on ("package"))
      (:file "data"               :pathname "core/data" :depends-on ("package"))
-     (:file "checkpoint-schema"  :pathname "core/checkpoint-schema" :depends-on ("package" "data"))
+     (:file "checkpoint-schema"  :pathname "core/checkpoint-schema" :depends-on ("package" "data" "json-utils"))
      (:file "agentic-directives" :pathname "core/agentic-directives" :depends-on ("package"))
      (:file "provider-config"    :pathname "core/provider-config" :depends-on ("package"))
      (:file "tool-approval"      :pathname "core/tool-approval" :depends-on ("package"))

@@ -2388,3 +2388,59 @@ messages is left alone."
             (fiveam:is (null (chatbot-token-budget (conversation-chatbot restored))))
             (fiveam:is (equal "nil" (cdr (assoc "content" (first (conversation-messages restored))
                                                 :test #'string=))))))))))
+
+(defun restored-messages (messages)
+  "Returns MESSAGES as they are after a conversation with them is saved and restored."
+  (let ((conversation (new-chat :backend :google)))
+    (setf (conversation-messages conversation) messages)
+    (call-with-saved-checkpoint conversation
+      (lambda (path)
+        (conversation-messages (restore-conversation-from-checkpoint (file-namestring path)))))))
+
+(fiveam:test test-checkpoint-preserves-google-tool-calls
+  "Google's tool calls and results survive a checkpoint and are sent as they were before it."
+  (let* ((arguments (list (cons "file_path" "a.txt") (cons "myURL" "http://x") (cons "TTL" 3)
+                          (cons "tags" #("one" "two")) (cons "none" #()) (cons "empty" (empty-json-object))
+                          (cons "deep" (vector (list (cons "someKey" :false)))) (cons "on" t)))
+         (messages
+           (list (test-message "user" "Go" 5)
+                 `(("turn" . 5) ("role" . "model")
+                   ("parts" . ,(vector `(("functionCall" . (("name" . "readFile") ("args" . ,arguments)))
+                                         ("thoughtSignature" . "sig"))
+                                       `(("functionCall" . (("name" . "listWorkers")
+                                                            ("args" . ,(empty-json-object))))))))
+                 `(("turn" . 5) ("role" . "user")
+                   ("parts" . ,(vector `(("functionResponse" . (("name" . "readFile")
+                                                                ("response" . (("result" . "text"))))))
+                                       `(("functionResponse" . (("name" . "listWorkers")
+                                                                ("response" . (("result" . "[]")))))))))
+                 (test-message "model" "Done" 5)))
+         (restored (restored-messages messages)))
+    (flet ((request-text (messages)
+             (cl-json:encode-json-to-string
+              (map 'vector #'history-message->generate-content-message messages))))
+      (fiveam:is (string= (request-text messages) (request-text restored)))
+      (fiveam:is (search "\"myURL\"" (request-text restored))))
+    (fiveam:is (= 4 (length restored)))
+    (fiveam:is-true (message-function-response-p (third restored)))
+    (fiveam:is-true (message-uses-deferred-tool-p (second restored)))
+    ;; still one turn, and safe to save again
+    (fiveam:is (= 1 (length (partition-messages-into-turns restored))))
+    (fiveam:is (equalp (cl-json:encode-json-to-string restored)
+                       (cl-json:encode-json-to-string (restored-messages restored))))))
+
+(fiveam:test test-checkpoint-preserves-openai-tool-calls
+  "OpenAI-style tool calls and results survive a checkpoint, and the calls have no text \"nil\"."
+  (destructuring-bind (calls result)
+      (restored-messages
+       (list '(("turn" . 5) ("role" . "assistant") ("content")
+               ("tool_calls" (("id" . "c1") ("type" . "function")
+                              ("function" ("name" . "readFile") ("arguments" . "{\"n\":1}")))))
+             '(("turn" . 5) ("role" . "tool") ("tool_call_id" . "c1") ("name" . "readFile") ("content" . "text"))))
+    (flet ((field (message key) (cdr (assoc key message :test #'string=))))
+      (fiveam:is (null (field calls "content")))
+      (fiveam:is (string= "[Called tool readFile with arguments {\"n\":1}]" (history-message-text calls)))
+      (fiveam:is (string= "c1" (field (elt (field calls "tool_calls") 0) "id")))
+      (fiveam:is (string= "c1" (field result "tool_call_id")))
+      (fiveam:is (string= "readFile" (field result "name")))
+      (fiveam:is (string= "text" (field result "content"))))))

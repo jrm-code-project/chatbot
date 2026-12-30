@@ -76,7 +76,7 @@ because the encoder would otherwise write them as the string \"nil\"."
   "Returns FILE decoded to the normalized restore schema, or NIL after logging a warning."
   (handler-case
       (decode-persisted-conversation-state
-       (cl-json:decode-json-from-string (uiop:read-file-string file))
+       (parse-persisted-conversation-state (uiop:read-file-string file))
        :runtime-context runtime-context
        :append-recovery-handshake-p t)
     (error (e)
@@ -377,7 +377,7 @@ the one BOT has from its persona's configuration."
     (let* ((raw-text (uiop:read-file-string file-path))
            (restoration
              (decode-persisted-conversation-state
-              (cl-json:decode-json-from-string raw-text)
+              (parse-persisted-conversation-state raw-text)
               :runtime-context runtime-context)))
       (unless (getf restoration :checkpoint-name)
        (setf (getf restoration :checkpoint-name) (pathname-name file-path)))
