@@ -21,6 +21,17 @@ Sends a prompt to the active conversation and returns the response string.
 * `:temperature` / `:top-p` - Override the sampling parameters for this specific turn.
 * `:callback` - Provide a function to receive text tokens as they stream in real-time.
 
+### Talking and evaluating at the same prompt
+
+In SLY's REPL (after `(chatbot:install-slynk-mrepl-hook)`) and in the DJOS listener, you can mix Lisp with plain text:
+
+- **Plain text** goes to `chat`. That means several words, or one word that isn't a bound variable, starting with an ordinary character rather than Lisp syntax such as `(`, `'`, `#` or `:`.
+- **Anything else** is evaluated as usual, and also recorded in the default conversation: the form as your message, its printed values as the reply. If the evaluation enters the debugger, the error message is the reply.
+
+So you can evaluate something and then ask "why did that fail?". Nothing is recorded without a default conversation, and each value or error is cut to `chatbot::*repl-value-max-length*` characters. The next message sends the recorded turns to the model's provider, so avoid printing secrets.
+
+Another REPL can do the same by evaluating through `(chatbot:call-with-repl-recording form thunk)`.
+
 ### `new-chat`
 
 Creates a fresh conversation state. Useful when you want to clear the history without loading a specific persona.

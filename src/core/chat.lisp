@@ -121,85 +121,18 @@ Returns the complete response text."
      conversation
      context
      (lambda (active-conversation active-context)
-       (add-chat-extra-prompt-decorations active-conversation extra)
-       (finalize-chat-turn-result
-        (chat-turn input
-                   :conversation active-conversation
-                   :callback callback
-                   :file file
-                   :files files
-                   :temperature temperature
-                   :temperature-specified-p temperaturep
-                   :top-p top-p
-                   :top-p-specified-p top-pp
-                   :context active-context))))))
-
-(defun record-repl-turn (input-string result-string &optional conversation)
-  "Records a REPL evaluation (form and returned value) directly into the conversation history
-as a completed user/model turn without invoking the LLM backend."
-  (when (and (stringp input-string) (stringp result-string))
-    (let ((context (resolve-chat-entry-context conversation)))
-      (execute-chat-entry-shell
-       conversation
-       context
-       (lambda (active-conversation active-context)
-         (declare (ignore active-context))
-         (let* ((current-messages (conversation-messages active-conversation))
-                (user-msg (tag-message-starting-new-turn
-                           (list (cons "role" "user")
-                                 (cons "content" input-string))
-                           current-messages))
-                (messages-with-user (append current-messages (list user-msg)))
-                (model-msg (tag-message-continuing-turn
-                            (list (cons "role" "model")
-                                  (cons "content" result-string))
-                            messages-with-user)))
-           (setf (conversation-messages active-conversation)
-                 (append messages-with-user (list model-msg)))
-           (values input-string result-string)))))))
-
-(defparameter *repl-value-max-length* 2000
-  "The most characters of any one returned value's printed representation that
-the SLY REPL hook records in the conversation history.")
-
-(defun repl-value->string (value &optional (max-length *repl-value-max-length*))
-  "Returns the readable (~S) printed representation of VALUE. When it is longer than
-MAX-LENGTH characters, only the first MAX-LENGTH are kept, followed by a marker
-saying how many characters were omitted."
-  (let* ((text (prin1-to-string value))
-         (omitted (- (length text) max-length)))
-    (if (plusp omitted)
-        (format nil "~A... [~D characters truncated]" (subseq text 0 max-length) omitted)
-        text)))
-
-(defun repl-values->string (values &optional (max-length *repl-value-max-length*))
-  "Returns the text recorded in the conversation for a REPL evaluation that returned
-the list VALUES. Each value is printed and truncated to MAX-LENGTH independently,
-so one oversized value does not hide the others."
-  (format nil "=> ~{~A~^, ~}"
-          (mapcar (lambda (value) (repl-value->string value max-length)) values)))
-
-(defun trim-repl-input (string)
-  "Returns STRING, the text typed at the SLY REPL, without leading or trailing whitespace."
-  (string-trim '(#\Space #\Tab #\Newline #\Return) string))
-
-(defun install-slynk-mrepl-hook ()
-  "Advises slynk-mrepl:mrepl-eval to automatically deposit evaluations as synthetic turns."
-  (when (find-package "SLYNK-MREPL")
-    (let ((sym (find-symbol "MREPL-EVAL-1" "SLYNK-MREPL")))
-      (when (and sym (fboundp sym) (not (get sym 'v-chatbot-hooked)))
-        (let ((orig-fn (symbol-function sym)))
-          (setf (symbol-function sym)
-                (lambda (repl string)
-                  (let ((results (funcall orig-fn repl string)))
-                    (handler-case
-                        (let ((trimmed (trim-repl-input string)))
-                          (unless (or (search "(chatbot:chat " trimmed)
-                                      (search "(chat " trimmed)
-                                      (string= trimmed ""))
-                            (record-repl-turn trimmed (repl-values->string results))))
-                      (error (e)
-                        (format *error-output* "~&[V-HOOK-ERROR]: ~A~%" e)))
-                    results)))
-          (setf (get sym 'v-chatbot-hooked) t)
-          :hooked-v-chatbot)))))
+       (call-noting-repl-chat
+        active-conversation
+        (lambda ()
+          (add-chat-extra-prompt-decorations active-conversation extra)
+          (finalize-chat-turn-result
+           (chat-turn input
+                      :conversation active-conversation
+                      :callback callback
+                      :file file
+                      :files files
+                      :temperature temperature
+                      :temperature-specified-p temperaturep
+                      :top-p top-p
+                      :top-p-specified-p top-pp
+                      :context active-context))))))))
