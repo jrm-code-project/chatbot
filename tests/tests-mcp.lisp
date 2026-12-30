@@ -98,18 +98,27 @@
                (fiveam:is (not (null (search "ffmpeg not found" diagnostic))))))
         (setf (symbol-function 'uiop:run-program) original-run-program)))))
 
-(defun call-with-djos-camera (snapshot thunk)
-  "Calls THUNK as if on DJOS, with SNAPSHOT for its CAMERA-SNAPSHOT, whether or not this Lisp is DJOS."
+(defun call-with-djos-functions (functions thunk)
+  "Calls THUNK as if on DJOS, with FUNCTIONS, an alist from names in DJOS-SYSTEM to functions, whether or
+not this Lisp is DJOS."
   (let* ((present (find-package "DJOS-SYSTEM"))
          (package (or present (make-package "DJOS-SYSTEM" :use '())))
-         (symbol (intern "CAMERA-SNAPSHOT" package))
-         (original (and (fboundp symbol) (symbol-function symbol)))
+         (originals (mapcar (lambda (entry)
+                              (let ((symbol (intern (car entry) package)))
+                                (cons symbol (and (fboundp symbol) (symbol-function symbol)))))
+                            functions))
          (*features* (adjoin :djos *features*)))
     (unwind-protect
-         (progn (setf (symbol-function symbol) snapshot)
+         (progn (mapc (lambda (original entry) (setf (symbol-function (car original)) (cdr entry)))
+                      originals functions)
                 (funcall thunk))
-      (if original (setf (symbol-function symbol) original) (fmakunbound symbol))
+      (loop for (symbol . original) in originals
+            do (if original (setf (symbol-function symbol) original) (fmakunbound symbol)))
       (unless present (delete-package package)))))
+
+(defun call-with-djos-camera (snapshot thunk)
+  "Calls THUNK as if on DJOS, with SNAPSHOT for its CAMERA-SNAPSHOT."
+  (call-with-djos-functions (list (cons "CAMERA-SNAPSHOT" snapshot)) thunk))
 
 (fiveam:test test-facecam-capture-under-djos
   "On DJOS bossPeek asks DJOS's camera driver for the camera by its USB ID, and runs no program."
@@ -3089,6 +3098,116 @@ New Line 3")))
     (fiveam:signals mcp-tool-execution-error (run-test-python-tool #("-c" "print(1)")))
     (fiveam:is (string= "python" (first asked)))
     (fiveam:is-true (search "print(1)" (second asked)))))
+
+(defun call-with-fake-busybox (output signal thunk)
+  "Calls THUNK as if on DJOS with BusyBox, whose processes write OUTPUT. They exit with 3 at once when
+SIGNAL is NIL; else they run until SIGNAL, the number of the signal that ends them. THUNK gets a function that
+returns the calls of RUN-PROGRAM and SYS-KILL, newest first."
+  (let ((calls '()) (alive? (and signal t)))
+    (uiop:with-temporary-file (:pathname program)
+      (let ((*busybox-program* (namestring program)))
+        (call-with-djos-functions
+         (list (cons "RUN-PROGRAM" (lambda (&rest arguments)
+                                     (push arguments calls)
+                                     (write-string output (getf (rest arguments) :output))
+                                     :process))
+               (cons "PROCESS-ALIVE?" (lambda (process) (declare (ignore process)) alive?))
+               (cons "PROCESS/EXIT-CODE" (lambda (process) (declare (ignore process)) (and (null signal) 3)))
+               (cons "PROCESS/SIGNAL" (lambda (process) (declare (ignore process)) signal))
+               (cons "PROCESS/PID" (lambda (process) (declare (ignore process)) 42))
+               (cons "SYS-KILL" (lambda (process pid signal)
+                                  (declare (ignore process))
+                                  (push (list :kill pid signal) calls)
+                                  (setf alive? nil)))
+               (cons "PROCESS-WAIT" #'identity))
+         (lambda () (funcall thunk (lambda () calls))))))))
+
+(fiveam:test test-approval-ignores-djos-listener-newline
+  "The newline that DJOS's listener leaves behind a form does not answer an approval prompt; text does stay."
+  (call-with-djos-functions
+   '()
+   (lambda ()
+     (let ((line (intern "*CONSOLE-LINE*" "DJOS-SYSTEM")))
+       (flet ((left (characters)
+                (progv (list line) (list characters)
+                  (with-input-from-string (input (format nil "n~%"))
+                    (let ((*query-io* (make-two-way-stream input (make-broadcast-stream))))
+                      (fiveam:is-false (read-approval-response "Run it?"))))
+                  (symbol-value line))))
+         (fiveam:is (null (left (list #\Newline))))
+         (fiveam:is (equal '(#\y #\Newline) (left (list #\y #\Newline)))))))))
+
+(defun run-test-busybox-tool (args &key (enabled-p t))
+  "Runs the busybox tool on ARGS with a chatbot whose shell tools are on when ENABLED-P."
+  (execute-chatbot-tool (make-instance 'chatbot :enable-shell-p enabled-p)
+                        :built-in "busybox" (list (cons "args" args))))
+
+(fiveam:test test-busybox-tool-is-conditional
+  "The busybox tool is offered only on DJOS, with the program there, to a chatbot with shell tools."
+  (flet ((offered? (enabled-p)
+           (and (default-find-builtin-tool (make-instance 'chatbot :enable-shell-p enabled-p) "busybox") t)))
+    (let ((*features* (remove :djos *features*)))
+      (uiop:with-temporary-file (:pathname program)
+        (let ((*busybox-program* (namestring program)))
+          (fiveam:is-false (offered? t)))))
+    (call-with-fake-busybox
+     "" nil
+     (lambda (calls)
+       (declare (ignore calls))
+       (fiveam:is-true (offered? t))
+       (fiveam:is-false (offered? nil))
+       (let ((*busybox-program* "/no-such-disk/bin/busybox")
+             (*bypass-shell-approval-p* t))
+         (fiveam:is-false (offered? t))
+         (fiveam:signals mcp-tool-execution-error (run-test-busybox-tool #("ls"))))))))
+
+(fiveam:test test-busybox-tool-runs
+  "BusyBox gets the arguments unquoted, in UTF-8; its bytes are decoded as UTF-8, and its exit code is reported."
+  (let ((*bypass-shell-approval-p* t))
+    (call-with-fake-busybox
+     (map 'string #'code-char #(206 187 10)) nil
+     (lambda (calls)
+       (let ((result (run-test-busybox-tool (vector "echo" "a  b" (string (code-char 955))))))
+         (fiveam:is-true (search "[BusyBox Executed]" result))
+         (fiveam:is-true (search "Exit Code: 3" result))
+         (fiveam:is-true (find (code-char 955) result))
+         (let ((call (first (last (funcall calls)))))
+           (fiveam:is (string= *busybox-program* (first call)))
+           (fiveam:is (equal (list "echo" "a  b" (map 'string #'code-char #(206 187)))
+                             (getf (rest call) :arguments)))))))))
+
+(fiveam:test test-busybox-tool-refusals
+  "The busybox tool needs :ENABLE-SHELL-P, a command and approval, and runs nothing without them."
+  (call-with-fake-busybox
+   "" nil
+   (lambda (calls)
+     (let ((*bypass-shell-approval-p* t))
+       (fiveam:signals mcp-tool-execution-error (run-test-busybox-tool #("ls") :enabled-p nil))
+       (fiveam:signals mcp-tool-execution-error (run-test-busybox-tool #())))
+     (let ((*shell-approval-function* (constantly nil)))
+       (fiveam:signals mcp-tool-execution-error (run-test-busybox-tool #("rm" "x"))))
+     (fiveam:is (null (funcall calls))))))
+
+(fiveam:test test-busybox-tool-is-killed
+  "A call that runs too long or writes too much is killed with its process group, and the report says why."
+  (let ((*bypass-shell-approval-p* t))
+    (flet ((run (output)
+             (call-with-fake-busybox
+              output 9
+              (lambda (calls)
+                (values (run-test-busybox-tool #("yes")) (first (funcall calls)))))))
+      (let ((*command-tool-timeout-seconds* 1))
+        (multiple-value-bind (result call) (run "before")
+          (fiveam:is-true (search "timed out and was killed after 1 second" result))
+          (fiveam:is-true (search "before" result))
+          (fiveam:is (equal '(:kill -42 9) call))))
+      (let ((*busybox-maximum-captured-characters* 100)
+            (*command-tool-maximum-output-bytes* 10))
+        (multiple-value-bind (result call) (run (make-string 200 :initial-element #\y))
+          (fiveam:is-true (search "Exit Code: 137" result))
+          (fiveam:is-true (search "it wrote too much output" result))
+          (fiveam:is-true (search "[190 characters truncated]" result))
+          (fiveam:is (equal '(:kill -42 9) call)))))))
 
 (fiveam:test test-command-tools-time-out
   "A call that runs too long is killed, and reports what it printed until then."

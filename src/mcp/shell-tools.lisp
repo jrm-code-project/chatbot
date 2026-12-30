@@ -137,11 +137,86 @@ when the command was killed for running too long."
       (princ-to-string exit-code)
       (format nil "none (timed out and was killed after ~D second~:P)" timeout)))
 
-(defun run-approved-command (bot tool-name label command command-line timeout)
+(defparameter *busybox-program* "/linux/bin/busybox"
+  "The static BusyBox that the busybox tool runs. It is on DJOS's Linux disk, mounted at /linux/.")
+
+(defparameter *busybox-maximum-captured-characters* (* 1024 1024)
+  "How much a busybox tool call may write to standard output, or to error output, before it is killed:
+on DJOS the output is collected in the memory that everything else runs in.")
+
+(defun busybox-available? ()
+  "True on DJOS while its Linux disk is mounted and has BusyBox. Decided anew at each call."
+  (and (member :djos *features*)
+       (probe-file *busybox-program*)
+       t))
+
+(defun encode-djos-argument (argument)
+  "Returns the UTF-8 bytes of ARGUMENT, each as one character, as DJOS passes a string to a program:
+it takes the low 8 bits of each character."
+  (map 'string #'code-char (sb-ext:string-to-octets argument :external-format :utf-8)))
+
+(defun decode-djos-output (text)
+  "Returns TEXT, in which DJOS gives each byte that a program wrote as one character, decoded as
+UTF-8, or as it is when it is not UTF-8."
+  (handler-case (sb-ext:octets-to-string (map '(vector (unsigned-byte 8)) #'char-code text)
+                                         :external-format :utf-8)
+    (error () text)))
+
+(defun truncate-command-text (text &optional (limit *command-tool-maximum-output-bytes*))
+  "Returns TEXT, without its middle when it is longer than LIMIT characters."
+  (if (<= (length text) limit)
+      text
+      (let ((tail (floor limit 2)))
+        (format nil "~A~%... [~D characters truncated] ...~%~A"
+                (subseq text 0 (- limit tail))
+                (- (length text) limit)
+                (subseq text (- (length text) tail))))))
+
+(defun run-djos-program-with-timeout (command-line directory timeout)
+  "RUN-PROGRAM-WITH-TIMEOUT for a Linux program on DJOS, where UIOP cannot start one. COMMAND-LINE is
+a list. A program that writes too much is killed as well, and the error output then says so. The
+processes that the program started and left behind are killed when it ends."
+  (flet ((djos (name &rest arguments) (apply #'uiop:symbol-call "DJOS-SYSTEM" name arguments))
+         (make-text () (make-array 0 :element-type 'character :adjustable t :fill-pointer 0)))
+    (let ((stdout (make-text))
+          (stderr (make-text))
+          (exit-code nil)
+          (overflow? nil))
+      (with-output-to-string (output stdout)
+        (with-output-to-string (error-output stderr)
+          (let ((process (djos "RUN-PROGRAM" (first command-line)
+                               :arguments (mapcar #'encode-djos-argument (rest command-line))
+                               :environment (list (format nil "PATH=~A" (string-right-trim "/" (directory-namestring *busybox-program*)))
+                                                  "HOME=/data" "TERM=dumb")
+                               :directory (namestring directory)
+                               :wait nil :output output :error-output error-output))
+                (deadline (+ (get-internal-real-time) (* timeout internal-time-units-per-second))))
+            (unwind-protect
+                 (let next ()
+                   (cond ((not (djos "PROCESS-ALIVE?" process))
+                          (setf exit-code (or (djos "PROCESS/EXIT-CODE" process)
+                                              (+ 128 (djos "PROCESS/SIGNAL" process)))))
+                         ((> (max (length stdout) (length stderr)) *busybox-maximum-captured-characters*)
+                          (setf overflow? t
+                                exit-code 137)) ; what a shell reports for SIGKILL
+                         ((< (get-internal-real-time) deadline)
+                          (sleep 0.02)
+                          (next))))
+              ;; a negative number is the process group
+              (djos "SYS-KILL" process (- (djos "PROCESS/PID" process)) 9)
+              (djos "PROCESS-WAIT" process)))))
+      (values (truncate-command-text (decode-djos-output stdout))
+              (format nil "~A~:[~;~&[killed: it wrote too much output]~]"
+                      (truncate-command-text (decode-djos-output stderr)) overflow?)
+              exit-code))))
+
+(defun run-approved-command (bot tool-name label command command-line timeout
+                             &optional (runner #'run-program-with-timeout))
   "Runs COMMAND-LINE for TOOL-NAME for at most TIMEOUT seconds, after checking that BOT
 may run shell commands and that the user approves COMMAND, its readable form. A
 COMMAND-LINE string goes through the system shell; a list is run directly. LABEL names
-the interpreter in the returned report."
+the interpreter in the returned report. RUNNER takes and returns what
+RUN-PROGRAM-WITH-TIMEOUT does."
   (unless (chatbot-enable-shell-p bot)
     (error 'mcp-tool-execution-error
            :tool-name tool-name
@@ -156,7 +231,7 @@ the interpreter in the returned report."
                         approval
                         (format nil "~A command execution denied by user." label)))))
     (multiple-value-bind (stdout stderr exit-code)
-        (run-program-with-timeout command-line dir timeout)
+        (funcall runner command-line dir timeout)
       (format nil (concatenate 'string
                                "~&[~A Executed]~%"
                                "Command: ~A~%"
@@ -190,15 +265,30 @@ the interpreter in the returned report."
     (run-approved-command bot tool-name "PowerShell" command (powershell-command-line command)
                           (command-tool-timeout arguments tool-name))))
 
+(defun program-tool-arguments (arguments tool-name empty-reason)
+  "Returns the required list of strings args in ARGUMENTS. EMPTY-REASON is the error when it is empty."
+  (multiple-value-bind (foundp value) (builtin-tool-argument arguments "args" :args)
+    (or (normalize-builtin-tool-string-sequence-argument foundp value "args" tool-name)
+        (error 'mcp-tool-execution-error :tool-name tool-name :reason empty-reason))))
+
 (defun execute-python-tool (bot arguments tool-name)
   "Runs the built-in python tool."
-  (multiple-value-bind (foundp value) (builtin-tool-argument arguments "args" :args)
-    (let ((args (normalize-builtin-tool-string-sequence-argument foundp value "args" tool-name)))
-      (when (endp args)
-        (error 'mcp-tool-execution-error
-               :tool-name tool-name
-               :reason "args must not be empty; interactive Python is not available."))
-      (run-approved-command bot tool-name "Python"
-                            (uiop:escape-command (cons *python-program* args))
-                            (python-command-line args)
-                            (command-tool-timeout arguments tool-name)))))
+  (let ((args (program-tool-arguments arguments tool-name
+                                      "args must not be empty; interactive Python is not available.")))
+    (run-approved-command bot tool-name "Python"
+                          (uiop:escape-command (cons *python-program* args))
+                          (python-command-line args)
+                          (command-tool-timeout arguments tool-name))))
+
+(defun execute-busybox-tool (bot arguments tool-name)
+  "Runs the built-in busybox tool."
+  (unless (busybox-available?)
+    (error 'mcp-tool-execution-error
+           :tool-name tool-name
+           :reason (format nil "There is no ~A; it needs DJOS with its Linux disk." *busybox-program*)))
+  (let ((args (program-tool-arguments arguments tool-name "args must not be empty; name a BusyBox command.")))
+    (run-approved-command bot tool-name "BusyBox"
+                          (uiop:escape-sh-command (cons "busybox" args))
+                          (cons *busybox-program* args)
+                          (command-tool-timeout arguments tool-name)
+                          #'run-djos-program-with-timeout)))

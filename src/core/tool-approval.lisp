@@ -15,13 +15,27 @@
       ((member trimmed '("n" "N" "no" "No" "NO") :test #'string=) nil)
       (t trimmed))))
 
+(defun read-djos-approval-line ()
+  "Reads a line typed at DJOS's console, after the prompt. DJOS's listener evaluates a form at its last
+parenthesis, or leaves the end of its line unread; that Return would be an empty reply, which is a yes.
+So it is dropped, as DJOS's Y-OR-N-P does."
+  (let ((line (find-symbol "*CONSOLE-LINE*" "DJOS-SYSTEM"))
+        (prompting (find-symbol "*PROMPT-READING*" "DJOS-SYSTEM")))
+    (when (and line (equal (symbol-value line) '(#\Newline)))
+      (setf (symbol-value line) nil))
+    ;; while it is true, the console skips a Return that belongs to the form before
+    (progv (and prompting (list prompting)) '(t)
+      (read-line *query-io* nil ""))))
+
 (defun read-approval-response (control &rest args)
   "Prompts with CONTROL/ARGS followed by \" [Y/N]\", reads a line of input, and
 returns T for an affirmative response, NIL for a negative response, or the raw
 trimmed response string (an 'abort-with-hint') when the response is neither."
   (format *query-io* "~&~? [Y/N] " control args)
   (force-output *query-io*)
-  (classify-approval-response (read-line *query-io* nil "")))
+  (classify-approval-response (if (member :djos *features*)
+                                  (read-djos-approval-line)
+                                  (read-line *query-io* nil ""))))
 
 (defun default-filesystem-access-approval-function (bot directory tool-name)
   "Prompts the user to approve BOT access to DIRECTORY for TOOL-NAME.

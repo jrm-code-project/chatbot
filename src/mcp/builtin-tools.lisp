@@ -138,6 +138,18 @@
                                                            (:description . "Optional time limit in seconds, after which the process is killed (default 120, maximum 600).")))))
                       (:required . ("args"))))))
 
+(defun builtin-busybox-tool ()
+  "Returns the built-in busybox tool definition."
+  '((:name . "busybox")
+    (:description . "Runs BusyBox (Linux command-line tools: ls, cat, grep, sed, awk, find, wc, tar, sha256sum, vi, sh and others) with the given arguments and returns the output (stdout, stderr, exit code). Standard input is empty. This machine has no other shell. Paths are DJOS's own, such as /data/.")
+    (:input-schema . ((:type . "object")
+                      (:properties . (("args" . ((:type . "array")
+                                                 (:items . ((:type . "string")))
+                                                 (:description . "Array of argument strings, the command name first, without shell quoting (e.g. [\"ls\", \"-l\", \"/data\"], [\"grep\", \"-rn\", \"defun\", \"/data/src\"]). For pipes and redirections run sh, and begin each command in its script with busybox (e.g. [\"sh\", \"-c\", \"busybox ls /data | busybox wc -l\"]).")))
+                                      ("timeoutSeconds" . ((:type . "integer")
+                                                           (:description . "Optional time limit in seconds, after which the process is killed (default 120, maximum 600).")))))
+                      (:required . ("args"))))))
+
 (defun builtin-web-search-tool ()
   "Returns the built-in webSearch tool definition."
   '((:name . "webSearch")
@@ -637,7 +649,9 @@
         (when (chatbot-enable-shell-p bot)
           (push (cons :built-in (builtin-shell-tool)) tools)
           (push (cons :built-in (builtin-powershell-tool)) tools)
-          (push (cons :built-in (builtin-python-tool)) tools))
+          (push (cons :built-in (builtin-python-tool)) tools)
+          (when (busybox-available?)
+            (push (cons :built-in (builtin-busybox-tool)) tools)))
         (when (chatbot-filesystem-tools-p bot)
           (unless (chatbot-filesystem-read-only-p bot)
             (push (cons :built-in (builtin-delete-file-tool)) tools)
