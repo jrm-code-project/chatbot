@@ -2326,3 +2326,65 @@ data: [DONE]")
     (fiveam:is (eq :transition state))
     (fiveam:is (= 0 streak))
     (fiveam:is-true stronger-p)))
+
+(defparameter *checkpointed-flag-readers*
+  '(chatbot-google-search-p chatbot-web-tools-p chatbot-code-execution-p chatbot-include-timestamp-p
+    chatbot-include-model-p chatbot-include-elapsed-time-p chatbot-enable-eval-p chatbot-enable-shell-p
+    chatbot-enable-narc-type-p chatbot-enable-git-tools-p chatbot-filesystem-tools-p
+    chatbot-filesystem-read-only-p)
+  "The accessors of the boolean chatbot settings that a checkpoint holds.")
+
+(defun checkpointed-flags (conversation)
+  "Returns the values of *CHECKPOINTED-FLAG-READERS* for CONVERSATION's chatbot."
+  (mapcar (lambda (reader) (cl:funcall reader (conversation-chatbot conversation)))
+          *checkpointed-flag-readers*))
+
+(defun call-with-saved-checkpoint (conversation receiver)
+  "Saves CONVERSATION in a new temporary directory and calls RECEIVER with the checkpoint's path."
+  (let* ((directory (uiop:ensure-directory-pathname
+                     (merge-pathnames (format nil "checkpoint-flags-~36R" (random (expt 36 12) (make-random-state t)))
+                                      (uiop:default-temporary-directory))))
+         (*minions-data-directory* directory))
+    (unwind-protect (cl:funcall receiver (pathname (save-minion-state conversation :checkpoint-name "Flags")))
+      (uiop:delete-directory-tree directory :validate t :if-does-not-exist :ignore))))
+
+(fiveam:test test-checkpoint-preserves-settings-that-are-off
+  "What is off or unset stays so through a checkpoint, and what is on stays on."
+  (let ((off (new-chat :backend :google))
+        (on (new-chat :backend :google :google-search-p t :web-tools-p t :code-execution-p t
+                      :include-timestamp-p t :include-model-p t :include-elapsed-time-p t
+                      :enable-eval-p t :enable-shell-p t :enable-narc-type-p t :enable-git-tools-p t
+                      :filesystem-tools-p t :filesystem-read-only-p t)))
+    (call-with-saved-checkpoint off
+      (lambda (path)
+        (fiveam:is-false (search "\"nil\"" (uiop:read-file-string path)))
+        (let* ((restored (restore-conversation-from-checkpoint (file-namestring path)))
+               (bot (conversation-chatbot restored)))
+          (fiveam:is (every #'null (checkpointed-flags restored)))
+          (fiveam:is (null (chatbot-token-budget bot)))
+          (fiveam:is (null (chatbot-parent-name bot)))
+          (fiveam:is (null (chatbot-scoped-directory bot)))
+          (fiveam:is (null (conversation-adaptive-context-pruning-max-tokens restored))))))
+    (call-with-saved-checkpoint on
+      (lambda (path)
+        (fiveam:is (every (lambda (flag) (eq t flag))
+                          (checkpointed-flags
+                           (restore-conversation-from-checkpoint (file-namestring path)))))))))
+
+(fiveam:test test-checkpoint-reads-nil-strings-of-older-files
+  "A checkpoint from before NIL was written as null does not turn on what was off, and the text of its
+messages is left alone."
+  (let ((conversation (new-chat :backend :google)))
+    (setf (conversation-messages conversation) (list (test-message "user" "nil" 1)))
+    (call-with-saved-checkpoint conversation
+      (lambda (path)
+        (let ((older (cl-ppcre:regex-replace-all "\\bnull\\b" (uiop:read-file-string path) "\"nil\"")))
+          (fiveam:is-true (search "\"enableShellP\",\"nil\"" older))
+          (with-open-file (out path :direction :output :if-exists :supersede)
+            (write-string older out))
+          (let ((restored (restore-conversation-from-checkpoint (file-namestring path))))
+            (fiveam:is (every #'null (checkpointed-flags restored)))
+            (fiveam:is (null (chatbot-scoped-directory (conversation-chatbot restored))))
+            (fiveam:is (null (chatbot-token-budget (conversation-chatbot restored))))
+            (fiveam:is (equal "nil" (cdr (assoc "content" (first (conversation-messages restored))
+                                                :test #'string=))))))))))

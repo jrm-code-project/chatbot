@@ -24,6 +24,11 @@
       (configured-minions-data-directory)
       (default-minions-data-directory)))
 
+(defun encode-persisted-conversation-state (state)
+  "Returns the JSON text of STATE, a plist from CONVERSATION-PERSISTENCE-STATE. Its NIL values become null,
+because the encoder would otherwise write them as the string \"nil\"."
+  (cl-json:encode-json-to-string (substitute :null nil state)))
+
 (defun save-minion-state (conversation &key checkpoint-name)
   "Serializes the critical state and telemetry of CONVERSATION to disk atomically."
   (let* ((bot (conversation-chatbot conversation))
@@ -40,7 +45,7 @@
                               :direction :output
                               :if-exists :supersede
                               :if-does-not-exist :create)
-          (write-string (cl-json:encode-json-to-string state-plist) stream))
+          (write-string (encode-persisted-conversation-state state-plist) stream))
         (uiop:rename-file-overwriting-target tmp-path file-path)
         (log-message :info "Freeze-dried minion state"
                      :context `(("name" . ,name) ("file" . ,(namestring file-path))))

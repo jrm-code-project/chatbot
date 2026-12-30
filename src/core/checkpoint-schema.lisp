@@ -6,6 +6,16 @@
         when (string-equal k key)
         return v))
 
+(defun persisted-state-field (state key)
+  "Returns the value of KEY, a string, in STATE, a decoded checkpoint, with JSON's true as T, and its false
+and null as NIL. JSONX has them decoded as objects, which all count as true. Checkpoints used to be written
+with the string \"nil\" for NIL, so that string is read as NIL too."
+  (let ((value (get-string-plist-value state key)))
+    (cond
+      ((eq value +json-true+) t)
+      ((member value (list +json-false+ +json-null+ "nil") :test #'equal) nil)
+      (t value))))
+
 (defun empty-string-p (value)
   "Returns true when VALUE is the empty string."
   (and (stringp value)
@@ -249,17 +259,17 @@ backfilling any legacy messages that predate turn tagging."
 
 (defun decode-persisted-conversation-state (state &key runtime-context append-recovery-handshake-p)
   "Returns STATE decoded from the shared persisted-state schema."
-  (let* ((name (get-string-plist-value state "name"))
-         (persona-name (get-string-plist-value state "personaName"))
-         (persona-source-name (get-string-plist-value state "personaSourceName"))
-         (backend-str (get-string-plist-value state "backend"))
-         (model (get-string-plist-value state "model"))
-         (system-instruction-path (get-string-plist-value state "systemInstructionPath"))
-         (parent-name (get-string-plist-value state "parentName"))
-         (scoped-dir-str (get-string-plist-value state "scopedDirectory"))
-         (spent-tokens (get-string-plist-value state "spentTokens"))
+  (let* ((name (persisted-state-field state "name"))
+         (persona-name (persisted-state-field state "personaName"))
+         (persona-source-name (persisted-state-field state "personaSourceName"))
+         (backend-str (persisted-state-field state "backend"))
+         (model (persisted-state-field state "model"))
+         (system-instruction-path (persisted-state-field state "systemInstructionPath"))
+         (parent-name (persisted-state-field state "parentName"))
+         (scoped-dir-str (persisted-state-field state "scopedDirectory"))
+         (spent-tokens (persisted-state-field state "spentTokens"))
          (history (normalize-persisted-history
-                   (get-string-plist-value state "messages"))))
+                   (persisted-state-field state "messages"))))
     (list :name (if (empty-string-p name) nil name)
           :checkpoint-name (if (empty-string-p name) nil name)
           :persona-name (if (empty-string-p persona-name) nil persona-name)
@@ -270,71 +280,71 @@ backfilling any legacy messages that predate turn tagging."
           (normalize-persisted-pathname system-instruction-path)
           :system-instruction-storage-kind
           (normalize-persisted-system-instruction-storage-kind
-           (get-string-plist-value state "systemInstructionStorageKind"))
+           (persisted-state-field state "systemInstructionStorageKind"))
           :temperature (normalize-persisted-real-value
-                        (get-string-plist-value state "temperature"))
+                        (persisted-state-field state "temperature"))
           :top-p (normalize-persisted-real-value
-                  (get-string-plist-value state "topP"))
+                  (persisted-state-field state "topP"))
           :thinking-level (normalize-persisted-thinking-level
-                           (get-string-plist-value state "thinkingLevel"))
+                           (persisted-state-field state "thinkingLevel"))
           :parent-name (if (empty-string-p parent-name) nil parent-name)
-          :depth (or (get-string-plist-value state "depth") 1)
-          :token-budget (get-string-plist-value state "tokenBudget")
+          :depth (or (persisted-state-field state "depth") 1)
+          :token-budget (persisted-state-field state "tokenBudget")
           :spent-tokens (or spent-tokens 0)
           :content-cache-policy (normalize-persisted-content-cache-policy
-                                 (get-string-plist-value state "contentCachePolicy"))
-          :content-cache-ttl-seconds (get-string-plist-value state "contentCacheTtlSeconds")
-          :content-cache-min-tokens (get-string-plist-value state "contentCacheMinTokens")
-          :google-search-p (get-string-plist-value state "googleSearchP")
-          :gemini-fallback-to-google-p (get-string-plist-value state "geminiFallbackToGoogleP")
-          :web-tools-p (get-string-plist-value state "webToolsP")
-          :code-execution-p (get-string-plist-value state "codeExecutionP")
-          :include-timestamp-p (get-string-plist-value state "includeTimestampP")
-          :include-model-p (get-string-plist-value state "includeModelP")
-          :include-elapsed-time-p (get-string-plist-value state "includeElapsedTimeP")
-          :enable-eval-p (get-string-plist-value state "enableEvalP")
-          :enable-shell-p (get-string-plist-value state "enableShellP")
-          :enable-narc-type-p (get-string-plist-value state "enableNarcTypeP")
-          :enable-git-tools-p (get-string-plist-value state "enableGitToolsP")
-          :filesystem-tools-p (get-string-plist-value state "filesystemToolsP")
+                                 (persisted-state-field state "contentCachePolicy"))
+          :content-cache-ttl-seconds (persisted-state-field state "contentCacheTtlSeconds")
+          :content-cache-min-tokens (persisted-state-field state "contentCacheMinTokens")
+          :google-search-p (persisted-state-field state "googleSearchP")
+          :gemini-fallback-to-google-p (persisted-state-field state "geminiFallbackToGoogleP")
+          :web-tools-p (persisted-state-field state "webToolsP")
+          :code-execution-p (persisted-state-field state "codeExecutionP")
+          :include-timestamp-p (persisted-state-field state "includeTimestampP")
+          :include-model-p (persisted-state-field state "includeModelP")
+          :include-elapsed-time-p (persisted-state-field state "includeElapsedTimeP")
+          :enable-eval-p (persisted-state-field state "enableEvalP")
+          :enable-shell-p (persisted-state-field state "enableShellP")
+          :enable-narc-type-p (persisted-state-field state "enableNarcTypeP")
+          :enable-git-tools-p (persisted-state-field state "enableGitToolsP")
+          :filesystem-tools-p (persisted-state-field state "filesystemToolsP")
           :filesystem-root-directory
           (normalize-persisted-pathname
-           (get-string-plist-value state "filesystemRootDirectory")
+           (persisted-state-field state "filesystemRootDirectory")
            :directory-p t)
           :filesystem-allowed-directories
           (normalize-persisted-pathname-list
-           (get-string-plist-value state "filesystemAllowedDirectories")
+           (persisted-state-field state "filesystemAllowedDirectories")
            :directory-p t)
           :filesystem-allowlist-path
           (normalize-persisted-pathname
-           (get-string-plist-value state "filesystemAllowlistPath"))
-          :filesystem-read-only-p (get-string-plist-value state "filesystemReadOnlyP")
+           (persisted-state-field state "filesystemAllowlistPath"))
+          :filesystem-read-only-p (persisted-state-field state "filesystemReadOnlyP")
           :scoped-directory (and scoped-dir-str
                                  (not (empty-string-p scoped-dir-str))
                                  (uiop:ensure-directory-pathname scoped-dir-str))
-          :inbox-s3-path (let ((inbox-s3-path-str (get-string-plist-value state "inboxS3Path")))
+          :inbox-s3-path (let ((inbox-s3-path-str (persisted-state-field state "inboxS3Path")))
                            (if (empty-string-p inbox-s3-path-str) nil inbox-s3-path-str))
           :system-instruction
           (normalize-persisted-system-instruction
-           (get-string-plist-value state "systemInstruction"))
+           (persisted-state-field state "systemInstruction"))
           :worker-kind
           (persisted-worker-kind-keyword
-           (get-string-plist-value state "workerKind"))
+           (persisted-state-field state "workerKind"))
           :adaptive-context-pruning-max-tokens
-          (get-string-plist-value state "adaptiveContextPruningMaxTokens")
-          :interaction-id (let ((interaction-id (get-string-plist-value state "interactionId")))
+          (persisted-state-field state "adaptiveContextPruningMaxTokens")
+          :interaction-id (let ((interaction-id (persisted-state-field state "interactionId")))
                             (if (empty-string-p interaction-id)
                                 nil
                                 interaction-id))
-          :cached-content-name (let ((name (get-string-plist-value state "cachedContentName")))
+          :cached-content-name (let ((name (persisted-state-field state "cachedContentName")))
                                  (if (empty-string-p name)
                                      nil
                                      name))
-          :cached-content-key (let ((key (get-string-plist-value state "cachedContentKey")))
+          :cached-content-key (let ((key (persisted-state-field state "cachedContentKey")))
                                 (if (empty-string-p key)
                                     nil
                                     key))
-          :cached-content-metadata (get-string-plist-value state "cachedContentMetadata")
-          :turns-since-cache-reload (or (get-string-plist-value state "turnsSinceCacheReload") 0)
+          :cached-content-metadata (persisted-state-field state "cachedContentMetadata")
+          :turns-since-cache-reload (or (persisted-state-field state "turnsSinceCacheReload") 0)
           :history (maybe-append-recovery-handshake history append-recovery-handshake-p)
           :runtime-context runtime-context)))
