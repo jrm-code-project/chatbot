@@ -17,5 +17,7 @@
          (resolved-top-p (if top-pp
                              (normalize-chatbot-top-p top-p :allow-nil-p t)
                              (getf default-parameters :top-p))))
-    (list :temperature resolved-temperature
-          :top-p resolved-top-p)))
+    (append (list :temperature resolved-temperature
+                  :top-p resolved-top-p)
+            (when (and chatbot (chatbot-thinking-level chatbot))
+              (list :thinking-level (chatbot-thinking-level chatbot))))))

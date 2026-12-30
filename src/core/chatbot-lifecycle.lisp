@@ -11,7 +11,7 @@
 (defmethod initialize-instance :after ((bot chatbot) &rest initargs &key
                                        identity llm-config prompt-config cache-config tool-config mcp-state minion-state
                                        persona-name persona-source-name checkpoint-name
-                                       model (backend nil backend-supplied-p) temperature top-p
+                                       model (backend nil backend-supplied-p) temperature top-p thinking-level
                                        system-instruction system-instruction-path system-instruction-storage-kind
                                        include-timestamp-p include-model-p include-elapsed-time-p gemini-fallback-to-google-p
                                        content-cache-policy content-cache-ttl-seconds content-cache-min-tokens
@@ -34,7 +34,8 @@
                            :model model
                            :backend (if backend-supplied-p backend :gemini)
                            :temperature temperature
-                           :top-p top-p)))
+                           :top-p top-p
+                           :thinking-level thinking-level)))
   (setf (slot-value bot 'prompt-config)
         (or prompt-config
             (make-instance 'chatbot-prompt-config

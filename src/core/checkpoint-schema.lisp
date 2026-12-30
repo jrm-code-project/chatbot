@@ -111,6 +111,11 @@ flat plist in that case, which would error (or silently misread content)."
         (float parsed 1.0d0))))
     (t nil)))
 
+(defun normalize-persisted-thinking-level (raw-level)
+  "Returns RAW-LEVEL normalized to one of *CHATBOT-THINKING-LEVELS*, or NIL when it names none."
+  (and (stringp raw-level)
+       (find raw-level *chatbot-thinking-levels* :test #'string-equal)))
+
 (defun normalize-persisted-content-cache-policy (raw-policy)
   "Returns RAW-POLICY normalized for NEW-CHAT content-cache policy."
   (cond
@@ -200,6 +205,7 @@ backfilling any legacy messages that predate turn tagging."
            (symbol-name (chatbot-system-instruction-storage-kind bot)))
           :temperature (persisted-real-value (chatbot-temperature bot))
           :top-p (persisted-real-value (chatbot-top-p bot))
+          :thinking-level (string-downcase (or (chatbot-thinking-level bot) ""))
           :parent-name (chatbot-parent-name bot)
           :depth (chatbot-depth bot)
           :token-budget (chatbot-token-budget bot)
@@ -269,6 +275,8 @@ backfilling any legacy messages that predate turn tagging."
                         (get-string-plist-value state "temperature"))
           :top-p (normalize-persisted-real-value
                   (get-string-plist-value state "topP"))
+          :thinking-level (normalize-persisted-thinking-level
+                           (get-string-plist-value state "thinkingLevel"))
           :parent-name (if (empty-string-p parent-name) nil parent-name)
           :depth (or (get-string-plist-value state "depth") 1)
           :token-budget (get-string-plist-value state "tokenBudget")

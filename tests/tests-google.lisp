@@ -1549,3 +1549,94 @@ FUNCTION receives the conversation and a thunk returning the captured URLs, olde
       (fiveam:is (eq new (third history)))
       (fiveam:is (equal (list old other)
                         (supersede-google-tool-media (list old other) (list other)))))))
+
+(defun google-test-context (respond)
+  "Returns a runtime context whose POST function decodes each request and answers with the body that
+RESPOND returns for it."
+  (make-runtime-context
+   :gemini-api-key-function (lambda () "mock-key")
+   :http-post-function (lambda (url &rest args)
+                         (declare (ignore url))
+                         (values (funcall respond (decode-test-json (getf args :content))) 200))))
+
+(defparameter *google-test-answer*
+  "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Done\"}],\"role\":\"model\"}}]}")
+
+(fiveam:test test-google-chat-runs-every-tool-call-of-a-response
+  "All the calls in one response run in order, and their results go back together in one request."
+  (let* ((requests '())
+         (context (google-test-context
+                   (lambda (request)
+                     (push request requests)
+                     (if (rest requests)
+                         *google-test-answer*
+                         "{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"readSamplingParameters\",\"args\":{}},\"thoughtSignature\":\"sig\"},{\"functionCall\":{\"name\":\"noSuchTool\",\"args\":{\"n\":2}}},{\"functionCall\":{\"name\":\"readSamplingParameters\",\"args\":{}}}]}}]}"))))
+         (conversation (new-chat :backend :google :temperature 0.5d0 :runtime-context context)))
+    (fiveam:is (string= "Done" (chat "Go" :conversation conversation)))
+    (fiveam:is (= 2 (length requests)))
+    (destructuring-bind (user calls responses) (google-payload-contents (first requests))
+      (declare (ignore user))
+      (let ((call-parts (test-json-elements (mcp-val :parts calls)))
+            (response-parts (test-json-elements (mcp-val :parts responses)))
+            (names '("readSamplingParameters" "noSuchTool" "readSamplingParameters")))
+        (flet ((names-of (parts key)
+                 (mapcar (lambda (part) (mcp-val :name (mcp-val key part))) parts)))
+          (fiveam:is (string= "model" (mcp-val :role calls)))
+          (fiveam:is (string= "user" (mcp-val :role responses)))
+          (fiveam:is (equal names (names-of call-parts :function-call)))
+          (fiveam:is (equal names (names-of response-parts :function-response))))
+        ;; each call keeps its own signature
+        (fiveam:is (equal '("sig" nil nil)
+                          (mapcar (lambda (part) (mcp-val :thought-signature part)) call-parts)))
+        (flet ((response-text (part) (cl-json:encode-json-to-string part)))
+          (fiveam:is (search "0.5" (response-text (first response-parts))))
+          ;; one failure does not lose the other results
+          (fiveam:is (search "tool_error" (response-text (second response-parts))))
+          (fiveam:is (search "0.5" (response-text (third response-parts)))))))
+    ;; the user's message, the calls, the responses and the answer
+    (fiveam:is (= 4 (length (conversation-messages conversation))))))
+
+(fiveam:test test-google-chat-sends-thinking-level-only-when-set
+  (let* ((request nil)
+         (context (google-test-context (lambda (decoded) (setf request decoded) *google-test-answer*))))
+    (flet ((sent-level (level)
+             (chat "Hi" :conversation (new-chat :backend :google :thinking-level level
+                                                :runtime-context context))
+             (mcp-val :thinking-level (mcp-val :thinking-config (mcp-val :generation-config request)))))
+      (fiveam:is (equal "low" (sent-level :low)))
+      (fiveam:is (equal "high" (sent-level "HIGH")))
+      (fiveam:is (null (sent-level nil)))
+      (fiveam:is (null (mcp-val :generation-config request))))
+    (fiveam:signals error (new-chat :backend :google :thinking-level :enormous :runtime-context context))
+    (fiveam:signals error (new-chat :backend :google :thinking-level 3 :runtime-context context))))
+
+(fiveam:test test-thinking-level-survives-cloning-and-checkpoints
+  (let* ((context (google-test-context (lambda (request) (declare (ignore request)) *google-test-answer*)))
+         (conversation (new-chat :backend :google :thinking-level :medium :runtime-context context)))
+    (flet ((restored-level (conversation)
+             (chatbot-thinking-level
+              (conversation-chatbot
+               (instantiate-conversation-from-restored-state
+                (decode-persisted-conversation-state
+                 (cl-json:decode-json-from-string
+                  (cl-json:encode-json-to-string (conversation-persistence-state conversation)))
+                 :runtime-context context))))))
+      (fiveam:is (eq :medium (chatbot-thinking-level (clone-chatbot (conversation-chatbot conversation)))))
+      (fiveam:is (eq :medium (restored-level conversation)))
+      (fiveam:is (null (restored-level (new-chat :backend :google :runtime-context context)))))
+    ;; a checkpoint from before there were thinking levels leaves the persona's own
+    (let ((bot (conversation-chatbot conversation)))
+      (apply-restored-chatbot-state bot '(:backend :google :model "m") nil)
+      (fiveam:is (eq :medium (chatbot-thinking-level bot))))))
+
+(fiveam:test test-persona-config-sets-thinking-level
+  (let* ((home (merge-pathnames "mock-home-thinking-level/" (uiop:default-temporary-directory)))
+         (config (merge-pathnames ".Personas/thinker/config.lisp" home)))
+    (ensure-directories-exist config)
+    (with-open-file (out config :direction :output :if-exists :supersede)
+      (write-line "(:googleapi :google-api :thinking-level :low)" out))
+    (unwind-protect
+         (let ((*user-homedir-pathname-function* (lambda () home)))
+           (fiveam:is (eq :low (chatbot-thinking-level
+                                (conversation-chatbot (new-chat-persona "thinker"))))))
+      (uiop:delete-directory-tree home :validate t))))

@@ -179,7 +179,11 @@
           (list (when (getf effective-generation-config :temperature)
                   (cons "temperature" (getf effective-generation-config :temperature)))
                 (when (getf effective-generation-config :top-p)
-                  (cons "topP" (getf effective-generation-config :top-p))))))
+                  (cons "topP" (getf effective-generation-config :top-p)))
+                (when (getf effective-generation-config :thinking-level)
+                  (cons "thinkingConfig"
+                        (list (cons "thinkingLevel"
+                                    (string-downcase (getf effective-generation-config :thinking-level)))))))))
 
 (defun google-request-payload-alist (bot request-contents effective-generation-config &key cached-content-name handshake-instruction defer-tools-p)
   "Returns the generateContent payload alist for BOT."
@@ -226,47 +230,46 @@
   (let* ((response-alist (cl-json:decode-json-from-string response-body))
          (candidates (cdr (assoc :candidates response-alist)))
          (first-candidate (car candidates))
-         (parts (google-response-primary-parts response-alist))
-         (function-call-part (find-if #'google-part-function-call parts))
-         (fn-call (and function-call-part
-                      (google-part-function-call function-call-part))))
+         (parts (google-response-primary-parts response-alist)))
     (list :usage (cdr (assoc :usage-metadata response-alist))
           :response-id (cdr (assoc :response-id response-alist))
           :model-version (cdr (assoc :model-version response-alist))
           :finish-reason (response-stop-reason first-candidate)
           :parts parts
-          :function-call fn-call
-          :thought-signature (and function-call-part
-                                 (google-part-thought-signature function-call-part))
+          :function-call-parts (remove-if-not #'google-part-function-call parts)
           :thought-text (join-google-part-texts
                         (remove-if-not #'google-part-thought-p parts))
           :final-text (join-google-part-texts
                       (remove-if #'google-part-thought-p parts)))))
 
-(defun google-tool-call-outcome (state fn-call thought-signature)
-  "Returns the provider tool outcome for one Google FN-CALL."
-  (let ((name (cdr (assoc :name fn-call)))
-        (raw-args (cdr (assoc :args fn-call))))
-    (make-provider-turn-tool-outcome
-     (list (list (cons :id nil)
-                 (cons :name name)
-                 (cons :arguments (coerce (cl-json:encode-json-to-string
-                                          (if raw-args
-                                              (json-encodable-value raw-args)
-                                              (empty-json-object)))
-                                         'simple-string))
-                 (cons :raw-args raw-args)
-                 (cons :thought-signature thought-signature)))
-     :history-messages (getf state :history-messages)
-     :request-contents (getf state :request-contents)
-     :file-attachments (getf state :file-attachments)
-     :effective-model (getf state :effective-model)
-     :effective-generation-config (getf state :effective-generation-config)
-     :cached-content-name (getf state :cached-content-name)
-     :bypass-cache-p (getf state :bypass-cache-p)
-     :defer-tools-p (getf state :defer-tools-p)
-     :malformed-response-fallback-attempted-p
-     (getf state :malformed-response-fallback-attempted-p))))
+(defun google-part->tool-call (part)
+  "Returns the normalized tool call for PART, a response part with a function call."
+  (let* ((fn-call (google-part-function-call part))
+         (raw-args (cdr (assoc :args fn-call))))
+    (list (cons :id nil)
+          (cons :name (cdr (assoc :name fn-call)))
+          (cons :arguments (coerce (cl-json:encode-json-to-string
+                                    (if raw-args
+                                        (json-encodable-value raw-args)
+                                        (empty-json-object)))
+                                   'simple-string))
+          (cons :raw-args raw-args)
+          (cons :thought-signature (google-part-thought-signature part)))))
+
+(defun google-tool-call-outcome (state function-call-parts)
+  "Returns the provider tool outcome for FUNCTION-CALL-PARTS, all the function calls of one response."
+  (make-provider-turn-tool-outcome
+   (mapcar #'google-part->tool-call function-call-parts)
+   :history-messages (getf state :history-messages)
+   :request-contents (getf state :request-contents)
+   :file-attachments (getf state :file-attachments)
+   :effective-model (getf state :effective-model)
+   :effective-generation-config (getf state :effective-generation-config)
+   :cached-content-name (getf state :cached-content-name)
+   :bypass-cache-p (getf state :bypass-cache-p)
+   :defer-tools-p (getf state :defer-tools-p)
+   :malformed-response-fallback-attempted-p
+   (getf state :malformed-response-fallback-attempted-p)))
 
 (defun google-tool-arguments-log-label (name tool-call)
   "Returns the debug label for one Google tool request."
@@ -302,26 +305,28 @@ Media results are attached as functionResponse inlineData parts."
   (google-function-response-message name
                                    (chatbot-tool-error-payload name condition)))
 
-(defun google-tool-call-model-message (tool-call)
-  "Returns the Google model-side functionCall message for TOOL-CALL."
+(defun google-tool-call-part (tool-call)
+  "Returns the Google functionCall part for TOOL-CALL."
   (let* ((name (cdr (assoc :name tool-call)))
         (raw-args (cdr (assoc :raw-args tool-call)))
         (payload-args (if raw-args
                           (json-encodable-value raw-args)
                           (empty-json-object)))
         (thought-signature (cdr (assoc :thought-signature tool-call))))
-    `(("role" . "model")
-     ("parts" . ,(vector
-                  (append
-                   `(("functionCall" . (("name" . ,name)
-                                        ("args" . ,payload-args))))
-                   (when thought-signature
-                     `(("thoughtSignature" . ,thought-signature)))))))))
+    (append
+     `(("functionCall" . (("name" . ,name)
+                          ("args" . ,payload-args))))
+     (when thought-signature
+       `(("thoughtSignature" . ,thought-signature))))))
 
 (defun google-tool-recursion-messages (tool-calls tool-results)
-  "Returns the Google recursion messages formed from TOOL-CALLS and TOOL-RESULTS."
-  (append (list (google-tool-call-model-message (car tool-calls)))
-         tool-results))
+  "Returns the Google recursion messages formed from TOOL-CALLS and TOOL-RESULTS: one model message with
+every call, and one user message with every response in the same order. The responses carry no ids, so
+their order is what matches them to calls of the same tool."
+  `((("role" . "model")
+     ("parts" . ,(map 'vector #'google-tool-call-part tool-calls)))
+    (("role" . "user")
+     ("parts" . ,(apply #'concatenate 'vector (mapcar #'google-message-parts tool-results))))))
 
 (defparameter *superseded-tool-media-names* '("narcPeek" "bossPeek")
   "Names of tools whose media results go stale once the same tool returns a newer one.
@@ -449,8 +454,7 @@ replaces it, or, for a turn that had none, the request carries the tools itself.
         (response-id (getf parsed-response :response-id))
         (model-version (getf parsed-response :model-version))
         (finish-reason (getf parsed-response :finish-reason))
-        (fn-call (getf parsed-response :function-call))
-        (thought-signature (getf parsed-response :thought-signature))
+        (function-call-parts (getf parsed-response :function-call-parts))
         (thought-text (getf parsed-response :thought-text))
         (final-text (getf parsed-response :final-text)))
     (log-backend-response-stats
@@ -465,10 +469,10 @@ replaces it, or, for a turn that had none, the request carries the tools itself.
             (not (google-model-override-active-p bot (getf state :effective-model)))
             (malformed-response-stop-reason-p finish-reason))
        (make-provider-turn-retry-outcome :reason :malformed-response))
-      ((and fn-call (getf state :handshake-instruction))
+      ((and function-call-parts (getf state :handshake-instruction))
        (error "Unexpected tool call during a text-only handshake."))
-      (fn-call
-       (google-tool-call-outcome state fn-call thought-signature))
+      (function-call-parts
+       (google-tool-call-outcome state function-call-parts))
       ((google-final-text-retryable-p bot state final-text)
        (make-provider-turn-retry-outcome :reason :empty-response))
       ((or (null final-text)

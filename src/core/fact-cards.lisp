@@ -118,7 +118,7 @@ unavailable, or no Facts collection yet exists for this persona."
                (collection (store-get-collection (current-vector-store) collection-name)))
           (when collection
             (let* ((collection-id (cdr (assoc :id collection)))
-                   (query-vector (string->embedding-vector query-text :model "gemini-embedding-2"))
+                   (query-vector (query-embedding-vector query-text))
                    (query-resp (store-query (current-vector-store) collection-id (list query-vector) :n-results limit))
                    (entries (remove nil (mapcar #'fact-card-query-result->entry
                                                (extract-store-query-results query-resp)))))

@@ -286,7 +286,13 @@
     :initarg :top-p
     :accessor llm-config-top-p
     :initform nil
-    :documentation "Optional default nucleus sampling top-p for this chatbot. NIL uses the provider default.")))
+    :documentation "Optional default nucleus sampling top-p for this chatbot. NIL uses the provider default.")
+   (thinking-level
+    :initarg :thinking-level
+    :accessor llm-config-thinking-level
+    :initform nil
+    :documentation "How much the model may think before it answers: :LOW, :MEDIUM or :HIGH. NIL uses the provider
+default. Only the :GOOGLE backend sends it.")))
 
 (defclass chatbot-prompt-config ()
   ((system-instruction
@@ -907,6 +913,9 @@ timestamp) order."
 (defmethod chatbot-top-p ((bot chatbot)) (llm-config-top-p (chatbot-llm-config bot)))
 (defmethod (setf chatbot-top-p) (val (bot chatbot)) (setf (llm-config-top-p (chatbot-llm-config bot)) val))
 
+(defmethod chatbot-thinking-level ((bot chatbot)) (llm-config-thinking-level (chatbot-llm-config bot)))
+(defmethod (setf chatbot-thinking-level) (val (bot chatbot)) (setf (llm-config-thinking-level (chatbot-llm-config bot)) val))
+
 (defmethod chatbot-system-instruction ((bot chatbot)) (prompt-config-system-instruction (chatbot-prompt-config bot)))
 (defmethod (setf chatbot-system-instruction) (val (bot chatbot)) (setf (prompt-config-system-instruction (chatbot-prompt-config bot)) val))
 
@@ -1178,6 +1187,7 @@ timestamp) order."
                   :backend (llm-config-backend old-llm)
                   :temperature (llm-config-temperature old-llm)
                   :top-p (llm-config-top-p old-llm)
+                  :thinking-level (llm-config-thinking-level old-llm)
                   :system-instruction (prompt-config-system-instruction old-prompt)
                   :system-instruction-path (prompt-config-system-instruction-path old-prompt)
                   :system-instruction-storage-kind (prompt-config-system-instruction-storage-kind old-prompt)
@@ -1385,6 +1395,18 @@ e.g. (:google \"gemini-flash-latest\") or (:grok \"grok-4.7\")."
                  (<= normalized 1.0d0))
       (error "Top-p must be greater than 0.0 and at most 1.0: ~S" top-p))
     normalized))
+
+(defparameter *chatbot-thinking-levels* '(:low :medium :high)
+  "The thinking levels a chatbot may have.")
+
+(defun normalize-chatbot-thinking-level (thinking-level)
+  "Returns THINKING-LEVEL, a keyword or string naming one of *CHATBOT-THINKING-LEVELS* in any case, as
+the keyword. NIL, which leaves the choice to the provider, is returned as it is."
+  (and thinking-level
+       (or (and (typep thinking-level '(or symbol string))
+                (find thinking-level *chatbot-thinking-levels* :test #'string-equal))
+           (error "Thinking level must be one of ~{~S~^, ~}, or NIL: ~S"
+                  *chatbot-thinking-levels* thinking-level))))
 
 (defun sampling-parameters (target)
   "Returns TARGET's current sampling parameters as a plist."

@@ -113,7 +113,7 @@
       :owner-bot bot)
      (chatbot-runtime-context bot))))
 
-(defun new-chat (&key model system-instruction system-instruction-path (system-instruction-storage-kind :transient) temperature top-p (content-cache-policy +default-content-cache-policy+) (content-cache-ttl-seconds *default-content-cache-ttl-seconds*) (content-cache-min-tokens *default-content-cache-min-tokens*) google-search-p (gemini-fallback-to-google-p +default-gemini-fallback-to-google-p+) web-tools-p code-execution-p include-timestamp-p include-model-p include-elapsed-time-p enable-eval-p enable-shell-p enable-narc-type-p (enable-git-tools-p nil) filesystem-tools-p filesystem-root-directory filesystem-allowed-directories filesystem-allowlist-path inbox-s3-path (backend :gemini) runtime-context subordinates persona-name persona-source-name checkpoint-name parent-name (depth 1) token-budget (spent-tokens 0) scoped-directory filesystem-read-only-p planner-p cached-content-name cached-content-key cached-content-metadata (turns-since-cache-reload 0))
+(defun new-chat (&key model system-instruction system-instruction-path (system-instruction-storage-kind :transient) temperature top-p thinking-level (content-cache-policy +default-content-cache-policy+) (content-cache-ttl-seconds *default-content-cache-ttl-seconds*) (content-cache-min-tokens *default-content-cache-min-tokens*) google-search-p (gemini-fallback-to-google-p +default-gemini-fallback-to-google-p+) web-tools-p code-execution-p include-timestamp-p include-model-p include-elapsed-time-p enable-eval-p enable-shell-p enable-narc-type-p (enable-git-tools-p nil) filesystem-tools-p filesystem-root-directory filesystem-allowed-directories filesystem-allowlist-path inbox-s3-path (backend :gemini) runtime-context subordinates persona-name persona-source-name checkpoint-name parent-name (depth 1) token-budget (spent-tokens 0) scoped-directory filesystem-read-only-p planner-p cached-content-name cached-content-key cached-content-metadata (turns-since-cache-reload 0))
   "Creates a new chatbot instance and returns an initialized conversation object.
 If model is NIL, a sensible default model is chosen based on the backend.
 Personas are optional; use NEW-CHAT-PERSONA only when you want persona-specific
@@ -137,6 +137,7 @@ configuration, instructions, or preloaded memory."
                                  :system-instruction-storage-kind system-instruction-storage-kind
                                  :temperature (normalize-chatbot-temperature temperature :allow-nil-p t)
                                  :top-p (normalize-chatbot-top-p top-p :allow-nil-p t)
+                                 :thinking-level (normalize-chatbot-thinking-level thinking-level)
                                  :content-cache-policy (normalize-content-cache-policy content-cache-policy)
                                  :content-cache-ttl-seconds (normalize-content-cache-ttl-seconds content-cache-ttl-seconds :allow-nil-p t)
                                  :content-cache-min-tokens (normalize-content-cache-min-tokens content-cache-min-tokens :allow-nil-p t)
@@ -210,6 +211,7 @@ Use NEW-CHAT instead when no persona should be loaded."
                 (model (safe-getf config :model))
                 (temperature (safe-getf config :temperature))
                 (top-p (safe-getf config :top-p))
+                (thinking-level (safe-getf config :thinking-level))
                 (googleapi (safe-getf config :googleapi))
                 (google-search-p (safe-getf config :google-search-p))
                 (gemini-fallback-to-google-p (safe-getf config :gemini-fallback-to-google-p))
@@ -237,6 +239,7 @@ Use NEW-CHAT instead when no persona should be loaded."
                                :system-instruction-storage-kind (persona-system-instruction-storage-kind inst-path)
                                :temperature temperature
                                :top-p top-p
+                               :thinking-level thinking-level
                                :google-search-p google-search-p
                                :gemini-fallback-to-google-p gemini-fallback-to-google-p
                                :web-tools-p (if web-tools-supplied-p web-tools-p config-web-tools-p)

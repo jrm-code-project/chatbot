@@ -110,7 +110,8 @@
       *default-content-cache-min-tokens*))
 
 (defun apply-restored-chatbot-state (bot restoration persona-source-name)
-  "Applies persisted chatbot state from RESTORATION onto BOT."
+  "Applies persisted chatbot state from RESTORATION onto BOT. A checkpoint without a thinking level leaves
+the one BOT has from its persona's configuration."
   (setf (chatbot-checkpoint-name bot)
         (getf restoration :checkpoint-name)
         (chatbot-persona-name bot)
@@ -131,6 +132,8 @@
         (getf restoration :temperature)
         (chatbot-top-p bot)
         (getf restoration :top-p)
+        (chatbot-thinking-level bot)
+        (or (getf restoration :thinking-level) (chatbot-thinking-level bot))
         (chatbot-parent-name bot)
         (getf restoration :parent-name)
         (chatbot-depth bot)
@@ -227,6 +230,7 @@
                          (getf restoration :system-instruction-storage-kind)
                          :temperature (getf restoration :temperature)
                          :top-p (getf restoration :top-p)
+                         :thinking-level (getf restoration :thinking-level)
                          :checkpoint-name (getf restoration :checkpoint-name)
                          :content-cache-policy (restoration-content-cache-policy restoration)
                          :content-cache-ttl-seconds

@@ -147,6 +147,19 @@ Smaller distances indicate higher similarity. A threshold of 0.5 corresponds to 
   "The maximum allowed distance (e.g. squared L2) for a memory observation to be considered relevant.
 Smaller distances indicate higher similarity. A threshold of 0.5 corresponds to medium-high relevance.")
 
+(defvar *query-embedding-cache* nil
+  "An EQUAL hash table from query texts to their embeddings while a chat turn is being dispatched, else NIL.
+DISPATCH-CHAT-TURN binds it, so that a turn's diary, memory and fact card searches share one request.")
+
+(defun query-embedding-vector (query-text)
+  "Returns the embedding of QUERY-TEXT for a vector store query. Within one chat turn, a text is embedded
+only once. A request that fails signals its error and is not remembered."
+  (flet ((embed ()
+           (string->embedding-vector query-text :model "gemini-embedding-2")))
+    (if *query-embedding-cache*
+        (alexandria:ensure-gethash query-text *query-embedding-cache* (embed))
+        (embed))))
+
 (defun extract-store-query-results (query-resp)
   "Safely extracts a list of plists containing :document, :metadata, and :distance from a nested vector store query response."
   (let ((docs-outer (cdr (assoc :documents query-resp)))
@@ -171,7 +184,7 @@ using QUERY-TEXT as the query, filtering out any that do not pass *diary-relevan
           (when collection
             (let* ((collection-id (cdr (assoc :id collection)))
                    ;; Generate embedding vector for the query text
-                   (query-vector (string->embedding-vector query-text :model "gemini-embedding-2"))
+                   (query-vector (query-embedding-vector query-text))
                    ;; Query the store for top 3 results
                    (query-resp (store-query (current-vector-store) collection-id (list query-vector) :n-results 3))
                    (results (extract-store-query-results query-resp))
@@ -213,7 +226,7 @@ using QUERY-TEXT as the query, filtering out any that do not pass *memory-releva
           (when collection
             (let* ((collection-id (cdr (assoc :id collection)))
                    ;; Generate embedding vector for the query text
-                   (query-vector (string->embedding-vector query-text :model "gemini-embedding-2"))
+                   (query-vector (query-embedding-vector query-text))
                    ;; Query the store for top 8 results
                    (query-resp (store-query (current-vector-store) collection-id (list query-vector) :n-results 8))
                    (results (extract-store-query-results query-resp))
@@ -253,7 +266,7 @@ suitable for returning to the model, or a \"no results\" message when nothing is
             (if (not collection)
                 "No semantic memory results found (memory store is unavailable)."
                 (let* ((collection-id (cdr (assoc :id collection)))
-                       (query-vector (string->embedding-vector query-text :model "gemini-embedding-2"))
+                       (query-vector (query-embedding-vector query-text))
                        (query-resp (store-query (current-vector-store) collection-id (list query-vector) :n-results n-results))
                        (results (extract-store-query-results query-resp)))
                   (if (not results)
@@ -287,7 +300,7 @@ using QUERY-TEXT as the query, filtering out any that do not pass THRESHOLD (def
           (when collection
             (let* ((collection-id (cdr (assoc :id collection)))
                    ;; Generate embedding vector for the query text
-                   (query-vector (string->embedding-vector query-text :model "gemini-embedding-2"))
+                   (query-vector (query-embedding-vector query-text))
                    ;; Query the store for top results
                    (query-resp (store-query (current-vector-store) collection-id (list query-vector) :n-results n-results))
                    (results (extract-store-query-results query-resp)))

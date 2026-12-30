@@ -126,3 +126,55 @@
           (let ((text (get-relevant-memories-text "V" "What does V like?")))
             (fiveam:is (search "Entity: V" text))
             (fiveam:is (search "Memory: V likes Lisp." text))))))))
+
+(fiveam:test test-chat-turn-embeds-its-query-once
+  "The diary, memory and fact card searches of one turn share one embedding, and the next turn makes its own."
+  (with-test-vector-store (store)
+    (let* ((embedded '())
+           ;; the suite's own backends would replace the store by a mock
+           (*chat-backends* (alexandria:plist-hash-table
+                             (list :google #'google-chat-backend-handler)))
+           (sent nil)
+           (context (make-runtime-context
+                     :gemini-api-key-function (lambda () "mock-key")
+                     :http-post-function
+                     (lambda (url &rest arguments)
+                       (let ((content (getf arguments :content)))
+                         (cond ((search "embedContent" url)
+                                (push content embedded)
+                                "{\"embedding\": {\"values\": [0.6, 0.8]}}")
+                               (t (setf sent content)
+                                  (values "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Yes\"}]}}]}" 200))))))))
+      (setf (runtime-context-vector-store context) store)
+      (mapc (lambda (collection document)
+              (store-add store (response-id (ensure-collection store collection)) '("r")
+                         :embeddings '((0.6 0.8)) :documents (list document)
+                         :metadatas '(((:turn--timestamp . 7)))))
+            '("V_Diary" "V_Memory" "V_Facts")
+            '("A diary entry." "A memory." "A fact card."))
+      (let ((conversation (new-chat :backend :google :persona-name "V" :content-cache-policy :off
+                                    :runtime-context context)))
+        (chat "What does V like?" :conversation conversation)
+        (fiveam:is (= 1 (length embedded)))
+        (mapc (lambda (document) (fiveam:is (search document sent)))
+              '("A diary entry." "A memory." "A fact card."))
+        (chat "What does V like?" :conversation conversation)
+        (fiveam:is (= 2 (length embedded)))
+        (fiveam:is (null *query-embedding-cache*))))))
+
+(fiveam:test test-query-embedding-failure-is-not-remembered
+  (let* ((attempts 0)
+         (context (make-runtime-context
+                   :gemini-api-key-function (lambda () "mock-key")
+                   :http-post-function (lambda (&rest arguments)
+                                         (declare (ignore arguments))
+                                         (if (= 1 (incf attempts))
+                                             (error "400 Bad Request")
+                                             "{\"embedding\": {\"values\": [0.5]}}")))))
+    (call-with-runtime-context context
+      (lambda ()
+        (let ((*query-embedding-cache* (make-hash-table :test 'equal)))
+          (fiveam:signals error (query-embedding-vector "q"))
+          (fiveam:is (equalp #(0.5) (query-embedding-vector "q")))
+          (fiveam:is (equalp #(0.5) (query-embedding-vector "q")))
+          (fiveam:is (= 2 attempts)))))))

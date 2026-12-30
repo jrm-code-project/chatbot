@@ -30,6 +30,7 @@
                            &key file-attachments effective-model effective-generation-config)
   "Dispatches one prepared chat turn for CONVERSATION's backend."
   (let* ((*last-interaction-model-call-duration* 0.0)
+         (*query-embedding-cache* (make-hash-table :test 'equal))
          (bot (conversation-chatbot conversation))
          (result
            (invoke-chat-backend-turn bot
