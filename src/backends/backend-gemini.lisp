@@ -96,7 +96,7 @@ Media results are returned as native image/audio/video content parts."
   (format nil "Gemini tool arguments for ~A" name))
 
 (defun gemini-tool-call-results (bot outcome)
-  "Returns ordered Gemini function_result steps for OUTCOME."
+  "Returns ordered Gemini function_result steps for OUTCOME, and the reply, as PROVIDER-TOOL-CALL-RESULTS."
   (provider-tool-call-results
    bot
    (provider-turn-outcome-tool-calls outcome)
@@ -118,12 +118,41 @@ Media results are returned as native image/audio/video content parts."
                         :current-interaction-id (getf outcome :interaction-id)
                         :live-user-input (getf state :live-user-input)))
 
-(defun continue-gemini-provider-tool-recursion (bot state conversation outcome next-depth step)
-  "Continues the Gemini turn loop after the model requested tool execution."
-  (let ((results (gemini-tool-call-results bot outcome)))
-    (funcall step
-             (gemini-tool-recursion-state state conversation outcome results)
-             next-depth)))
+(defun finish-gemini-text-turn (state outcome text &key interaction-id callback verbatim-p)
+  "Emits TEXT, the reply that ends the turn of STATE and OUTCOME, and returns the turn result. The history
+gets the user's message and TEXT; tool calls are only in the server's, that of INTERACTION-ID."
+  (let* ((usage (provider-turn-outcome-usage outcome))
+         (thought-text (provider-turn-outcome-thought-text outcome))
+         (prior-messages (getf state :messages))
+         (new-user-message
+           (tag-message-starting-new-turn
+            (list (cons "role" "user")
+                  (cons "content" (getf state :live-user-input)))
+            prior-messages))
+         (new-model-message
+           (tag-message-continuing-turn
+            (list (cons "role" "model")
+                  (cons "content" text))
+            (append prior-messages (list new-user-message)))))
+    (emit-chat-response-text text :callback callback :usage usage :thought-text thought-text
+                                  :verbatim-p verbatim-p)
+    (make-chat-turn-result
+     text
+     :messages (update-conversation-stateless-history prior-messages new-user-message new-model-message)
+     :interaction-id interaction-id
+     :usage usage
+     :thought-text thought-text)))
+
+(defun continue-gemini-provider-tool-recursion (bot state conversation outcome next-depth step callback)
+  "Continues the Gemini turn loop after the model requested tool execution, or ends the turn, calling
+CALLBACK, when a tool's output is the reply. The server then still waits for the tool's result, so its
+interaction is given up: without an id the next turn sends the whole history."
+  (multiple-value-bind (results reply) (gemini-tool-call-results bot outcome)
+    (if reply
+        (finish-gemini-text-turn state outcome reply :callback callback :verbatim-p t)
+        (funcall step
+                 (gemini-tool-recursion-state state conversation outcome results)
+                 next-depth))))
 
 (defun gemini-request-url ()
   "Returns the Gemini Interactions streaming endpoint."
@@ -431,35 +460,11 @@ recover once from GEMINI-FUNCTION-RESPONSE-TURN-ERROR-P."
            :continue-with-tools
            (lambda (state outcome next-depth step)
              (continue-gemini-provider-tool-recursion
-              bot state conversation outcome next-depth step))
+              bot state conversation outcome next-depth step callback))
            :finalize-turn
            (lambda (state outcome)
-             (let* ((text (provider-turn-outcome-text outcome))
-                    (prior-messages (getf state :messages))
-                    (new-user-message
-                      (tag-message-starting-new-turn
-                       (list (cons "role" "user")
-                             (cons "content" (getf state :live-user-input)))
-                       prior-messages))
-                    (new-model-message
-                      (tag-message-continuing-turn
-                       (list (cons "role" "model")
-                             (cons "content" text))
-                       (append prior-messages (list new-user-message))))
-                    (updated-history
-                      (update-conversation-stateless-history
-                       prior-messages
-                       new-user-message
-                       new-model-message)))
-               (emit-chat-response-text text
-                                        :usage (provider-turn-outcome-usage outcome)
-                                        :thought-text (provider-turn-outcome-thought-text outcome))
-               (make-chat-turn-result
-                text
-                :messages updated-history
-                :interaction-id (getf outcome :interaction-id)
-                :usage (provider-turn-outcome-usage outcome)
-                :thought-text (provider-turn-outcome-thought-text outcome))))
+             (finish-gemini-text-turn state outcome (provider-turn-outcome-text outcome)
+                                      :interaction-id (getf outcome :interaction-id)))
            :error-handler
            (lambda (state condition current-depth)
              (let ((message (string-downcase (princ-to-string condition))))

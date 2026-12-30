@@ -421,8 +421,9 @@ replaces it, or, for a turn that had none, the request carries the tools itself.
      :malformed-response-fallback-attempted-p
      (getf outcome :malformed-response-fallback-attempted-p))))
 
-(defun continue-google-provider-tool-recursion (bot conversation outcome next-depth step)
-  "Continues the Google turn loop after the model requested tool execution."
+(defun continue-google-provider-tool-recursion (bot conversation outcome next-depth step callback)
+  "Continues the Google turn loop after the model requested tool execution, or ends the turn, calling
+CALLBACK, when a tool's output is the reply."
   (continue-stateless-provider-tool-recursion
    bot
    (getf outcome :history-messages)
@@ -439,7 +440,15 @@ replaces it, or, for a turn that had none, the request carries the tools itself.
               recursive-history
               recursion-messages)
              next-depth))
-   :error-builder #'google-tool-error-message))
+   :error-builder #'google-tool-error-message
+   :reply-finisher
+   (lambda (history recursion-messages reply)
+     (finish-stateless-text-turn (supersede-google-history-tool-media history recursion-messages)
+                                 "model" reply
+                                 :callback callback
+                                 :usage (provider-turn-outcome-usage outcome)
+                                 :interaction-id (conversation-interaction-id conversation)
+                                 :verbatim-p t))))
 
 (defun google-final-text-retryable-p (bot state final-text)
   "Returns true when FINAL-TEXT should trigger the gemini-pro-latest retry path."
@@ -579,7 +588,7 @@ replaces it, or, for a turn that had none, the request carries the tools itself.
            (lambda (state outcome next-depth step)
              (declare (ignore state))
              (continue-google-provider-tool-recursion
-              bot conversation outcome next-depth step))
+              bot conversation outcome next-depth step callback))
            :finalize-turn
            (lambda (state outcome)
              (append (when (getf state :handshake-instruction) (list :handshake-p t))

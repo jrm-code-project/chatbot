@@ -99,8 +99,9 @@ only calls tools would be encoded as the string \"nil\"."
                                                   (mapcar #'openai-tool-recursion-request-message
                                                           recursion-messages))))
 
-(defun continue-openai-provider-tool-recursion (bot conversation outcome next-depth step)
-  "Continues the OpenAI-compatible turn loop after the model requested tool execution."
+(defun continue-openai-provider-tool-recursion (bot conversation outcome next-depth step callback)
+  "Continues the OpenAI-compatible turn loop after the model requested tool execution, or ends the turn
+when a tool's output is the reply; CALLBACK gets that, which was never streamed."
   (continue-stateless-provider-tool-recursion
    bot
    (getf outcome :history-messages)
@@ -117,7 +118,15 @@ only calls tools would be encoded as the string \"nil\"."
                recursive-history
                recursion-messages)
               next-depth))
-   :error-builder #'openai-tool-error-message))
+   :error-builder #'openai-tool-error-message
+   :reply-finisher
+   (lambda (history recursion-messages reply)
+     (declare (ignore recursion-messages))
+     (finish-stateless-text-turn history "assistant" reply
+                                 :callback callback
+                                 :usage (provider-turn-outcome-usage outcome)
+                                 :interaction-id (conversation-interaction-id conversation)
+                                 :verbatim-p t))))
 
 (defun openai-request-target (bot)
   "Returns BOT's resolved backend, API key, base URL, and backend label."
@@ -372,7 +381,7 @@ only calls tools would be encoded as the string \"nil\"."
            (lambda (state outcome next-depth step)
              (declare (ignore state))
              (continue-openai-provider-tool-recursion
-              bot conversation outcome next-depth step))
+              bot conversation outcome next-depth step callback))
            :finalize-turn
            (lambda (state outcome)
              (finish-stateless-text-turn (getf state :history-messages)

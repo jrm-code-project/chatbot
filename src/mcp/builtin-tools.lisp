@@ -9,6 +9,11 @@
   (base64-data nil :type string :read-only t)
   (description "" :type string :read-only t))
 
+(defstruct (delegated-tool-result (:constructor make-delegated-tool-result (text)))
+  "A tool result that is the reply to the user's prompt: it ends the turn, and the model does not see it
+before the next one. TEXT must not be empty."
+  (text nil :type string :read-only t))
+
 (defun tool-result-text (result)
   "Returns the text form of tool RESULT; media results become a textual placeholder."
   (if (tool-media-result-p result)
@@ -141,11 +146,11 @@
 (defun builtin-busybox-tool ()
   "Returns the built-in busybox tool definition."
   '((:name . "busybox")
-    (:description . "Runs BusyBox (Linux command-line tools: ls, cat, grep, sed, awk, find, wc, tar, sha256sum, vi, sh and others) with the given arguments and returns the output (stdout, stderr, exit code). Standard input is empty. This machine has no other shell. Paths are DJOS's own, such as /data/.")
+    (:description . "Runs BusyBox (Linux command-line tools: ls, cat, grep, sed, awk, find, wc, tar, sha256sum, vi, sh and others) with the given arguments and returns the output (stdout, stderr, exit code). Standard input is empty. This machine has no other shell. Paths are DJOS's own, such as /data/. When the user only wants to see the output, put --delegate right after the command name: the output then is your whole reply, and you are not called again. Make such a call alone.")
     (:input-schema . ((:type . "object")
                       (:properties . (("args" . ((:type . "array")
                                                  (:items . ((:type . "string")))
-                                                 (:description . "Array of argument strings, the command name first, without shell quoting (e.g. [\"ls\", \"-l\", \"/data\"], [\"grep\", \"-rn\", \"defun\", \"/data/src\"]). For pipes and redirections run sh, and begin each command in its script with busybox (e.g. [\"sh\", \"-c\", \"busybox ls /data | busybox wc -l\"]).")))
+                                                 (:description . "Array of argument strings, the command name first, without shell quoting (e.g. [\"ls\", \"-l\", \"/data\"], [\"grep\", \"-rn\", \"defun\", \"/data/src\"], or [\"ls\", \"--delegate\", \"-l\", \"/data\"] to reply with the output). For pipes and redirections run sh, and begin each command in its script with busybox (e.g. [\"sh\", \"-c\", \"busybox ls /data | busybox wc -l\"]).")))
                                       ("timeoutSeconds" . ((:type . "integer")
                                                            (:description . "Optional time limit in seconds, after which the process is killed (default 120, maximum 600).")))))
                       (:required . ("args"))))))

@@ -42,6 +42,8 @@ This is a Common Lisp ASDF system (`chatbot`) that assumes SBCL and Quicklisp. R
   - Built-in tools: `define-builtin-tool` in `builtin-dispatch.lisp`, name→handler bindings in `builtin-registrations.lisp`, and implementations in domain files such as `filesystem-tools`, `eval-grounding-tools`, `git-tools`, `shell-tools`, `planner-minion-tools` and `src/tools/*.lisp`.
   - Remote MCP JSON-RPC tools.
 
+  A tool that returns a `delegated-tool-result` ends the turn with that text as the reply (`provider-tool-call-results` in `backends/turn-runner.lisp`; busybox's `--delegate`).
+
   `tool-registry.lisp` merges the two sources. Post-execution side effects go through `*tool-after-execution-hooks*`. Persona config flags (`:enable-filesystem-tools`, `:enable-eval`, `:enable-web-tools`, `:enable-narc-type`, …) turn tool groups on. The `eval` tool and `narcType` ask for approval on every call.
 - **MCP**:
   - `mcp/mcp.lisp` is the client core.

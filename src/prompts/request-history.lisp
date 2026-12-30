@@ -148,11 +148,14 @@ from the turn that triggered them."
         (incf (conversation-turns-since-cache-reload target))))
     (chat-turn-result-text result)))
 
-(defun emit-chat-response-text (text &key callback usage thought-text)
-  "Formats TEXT for display, writes token USAGE when present, optionally calls CALLBACK, and returns TEXT."
+(defun emit-chat-response-text (text &key callback usage thought-text verbatim-p)
+  "Formats TEXT for display, writes token USAGE when present, optionally calls CALLBACK, and returns TEXT.
+With VERBATIM-P its lines are kept as they are, for the output of a program."
   (let ((sanitized-text (sanitize-chat-response-text text)))
     (write-line "---" *standard-output*)
-    (format-paragraphs sanitized-text :width 80)
+    (if verbatim-p
+        (write-line sanitized-text *standard-output*)
+        (format-paragraphs sanitized-text :width 80))
     (write-line "---" *standard-output*)
     (when usage
       (write-turn-token-summary usage :thought-text thought-text))
@@ -164,8 +167,8 @@ from the turn that triggered them."
   "Emits final text and returns a normalized turn result.
 
 Accepted signatures:
-  (HISTORY-MESSAGES ROLE TEXT &key CALLBACK USAGE THOUGHT-TEXT INTERACTION-ID)
-  (CONVERSATION HISTORY-MESSAGES ROLE TEXT &key CALLBACK USAGE THOUGHT-TEXT INTERACTION-ID)"
+  (HISTORY-MESSAGES ROLE TEXT &key CALLBACK USAGE THOUGHT-TEXT INTERACTION-ID VERBATIM-P)
+  (CONVERSATION HISTORY-MESSAGES ROLE TEXT &key CALLBACK USAGE THOUGHT-TEXT INTERACTION-ID VERBATIM-P)"
   (let* ((legacy-call-p (and (>= (length args) 4)
                              (typep (first args) 'conversation)))
          (conversation (and legacy-call-p (first args)))
@@ -182,7 +185,8 @@ Accepted signatures:
                                   (conversation-interaction-id conversation))))
          (result
            (progn
-             (emit-chat-response-text sanitized-text :callback callback :usage usage :thought-text thought-text)
+             (emit-chat-response-text sanitized-text :callback callback :usage usage :thought-text thought-text
+                                                     :verbatim-p (getf options :verbatim-p))
              (make-chat-turn-result
               sanitized-text
               :messages

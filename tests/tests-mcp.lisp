@@ -3099,8 +3099,8 @@ New Line 3")))
     (fiveam:is (string= "python" (first asked)))
     (fiveam:is-true (search "print(1)" (second asked)))))
 
-(defun call-with-fake-busybox (output signal thunk)
-  "Calls THUNK as if on DJOS with BusyBox, whose processes write OUTPUT. They exit with 3 at once when
+(defun call-with-fake-busybox (output signal thunk &optional (exit-code 3))
+  "Calls THUNK as if on DJOS with BusyBox, whose processes write OUTPUT. They exit with EXIT-CODE at once when
 SIGNAL is NIL; else they run until SIGNAL, the number of the signal that ends them. THUNK gets a function that
 returns the calls of RUN-PROGRAM and SYS-KILL, newest first."
   (let ((calls '()) (alive? (and signal t)))
@@ -3112,7 +3112,7 @@ returns the calls of RUN-PROGRAM and SYS-KILL, newest first."
                                      (write-string output (getf (rest arguments) :output))
                                      :process))
                (cons "PROCESS-ALIVE?" (lambda (process) (declare (ignore process)) alive?))
-               (cons "PROCESS/EXIT-CODE" (lambda (process) (declare (ignore process)) (and (null signal) 3)))
+               (cons "PROCESS/EXIT-CODE" (lambda (process) (declare (ignore process)) (and (null signal) exit-code)))
                (cons "PROCESS/SIGNAL" (lambda (process) (declare (ignore process)) signal))
                (cons "PROCESS/PID" (lambda (process) (declare (ignore process)) 42))
                (cons "SYS-KILL" (lambda (process pid signal)
@@ -3175,6 +3175,115 @@ returns the calls of RUN-PROGRAM and SYS-KILL, newest first."
            (fiveam:is (string= *busybox-program* (first call)))
            (fiveam:is (equal (list "echo" "a  b" (map 'string #'code-char #(206 187)))
                              (getf (rest call) :arguments)))))))))
+
+(fiveam:test test-split-delegate-argument
+  "--delegate counts only next to the command name; elsewhere it belongs to the command."
+  (flet ((split (&rest args) (multiple-value-list (split-delegate-argument args))))
+    (fiveam:is (equal '(("ls" "-l") t) (split "ls" "--delegate" "-l")))
+    (fiveam:is (equal '(("ls") t) (split "--delegate" "ls")))
+    (fiveam:is (equal '(("echo" "a" "--delegate") nil) (split "echo" "a" "--delegate")))
+    (fiveam:is (equal '(() t) (split "--delegate")))
+    (fiveam:is (equal '(("ls") nil) (split "ls")))))
+
+(fiveam:test test-delegated-command-result
+  "The reply is the output itself, with a failure or an empty output noted."
+  (flet ((reply (stdout stderr exit-code)
+           (delegated-tool-result-text
+            (delegated-command-result "BusyBox" "busybox x" "/" stdout stderr exit-code 5))))
+    (fiveam:is (string= "a  b" (reply (format nil "a  b~%") "" 0)))
+    (fiveam:is (string= "[busybox x: no output]" (reply "" "" 0)))
+    (fiveam:is (string= (format nil "out~%oops~%[busybox x: exit code 2]") (reply "out" "oops" 2)))
+    (fiveam:is-true (search "timed out" (reply "out" "" nil)))))
+
+(defun call-with-delegating-model (backend responses thunk)
+  "Calls THUNK with a conversation on BACKEND whose shell tools are on, as if on DJOS with a BusyBox that
+prints two aligned lines and exits with 0. The model's replies are RESPONSES, in order. THUNK also gets a
+function that returns the request bodies sent so far, oldest first. Approval is bypassed, so nothing here
+may reach a real model, even when one of these tests is run by itself: the mocks are in a runtime context of
+their own, which a live default context cannot override."
+  (let* ((requests '())
+         (context (make-runtime-context
+                   :gemini-api-key-function (constantly "mock-key")
+                   :http-get-function (test-unmocked-http-function "GET")
+                   :http-post-function
+                   (lambda (url &rest args)
+                     (declare (ignore url))
+                     (push (getf args :content) requests)
+                     (let ((response (or (pop responses) (error "404: no more mock responses"))))
+                       (values (if (eq backend :google) response (make-string-input-stream response)) 200))))))
+    (call-with-temporary-minions-directory
+     (lambda ()
+       (call-with-fake-busybox
+        (format nil "a     1~%bb    2~%") nil
+        (lambda (calls)
+          (declare (ignore calls))
+          (let ((*bypass-shell-approval-p* t)
+                (*texttospeech-enabled-p* nil)
+                (*fact-cards-enabled-p* nil)
+                (*openai-api-key* "mock-key")
+                (*get-all-mcp-tools-function* (constantly '())))
+            (funcall thunk
+                     (new-chat :backend backend :enable-shell-p t :runtime-context context)
+                     (lambda () (reverse requests)))))
+        0)))))
+
+(defun check-delegated-turn (backend responses roles)
+  "Checks that a --delegate call ends its turn on BACKEND with the output as the reply, leaving messages with
+ROLES, and that the next turn sends that history. RESPONSES are the call, and the answer to the next turn."
+  (call-with-delegating-model
+   backend responses
+   (lambda (conversation requests)
+     (let* ((reply (format nil "a     1~%bb    2"))
+            (heard '())
+            (printed (with-output-to-string (*standard-output*)
+                       (fiveam:is (string= reply (chat "List it" :conversation conversation
+                                                                 :callback (lambda (text) (push text heard))))))))
+       (flet ((roles-of (messages)
+                (mapcar (lambda (message) (cdr (assoc "role" message :test #'string=))) messages)))
+         (fiveam:is (equal (list reply) heard))
+         ;; the columns stay as they are
+         (fiveam:is-true (search reply printed))
+         (fiveam:is (= 1 (length (funcall requests))))
+         (fiveam:is (equal roles (roles-of (conversation-messages conversation))))
+         (fiveam:is (string= reply (cdr (assoc "content" (first (last (conversation-messages conversation)))
+                                               :test #'string=))))
+         (fiveam:is (null (conversation-interaction-id conversation)))
+         (fiveam:is (string= "Done" (chat "Thanks" :conversation conversation)))
+         (let ((request (second (funcall requests))))
+           (fiveam:is (= 2 (length (funcall requests))))
+           (fiveam:is-true (search "bb    2" request))
+           (fiveam:is-false (search "previous_interaction_id" request))
+           (fiveam:is (eq (and (search +delegated-tool-result-note+ request) t)
+                          (> (length roles) 2)))))))))
+
+(fiveam:test test-busybox-delegate-google
+  (check-delegated-turn
+   :google
+   '("{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"busybox\",\"args\":{\"args\":[\"ls\",\"--delegate\",\"-l\"]}},\"thoughtSignature\":\"sig\"}]}}]}"
+     "{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Done\"}]},\"finishReason\":\"STOP\"}]}")
+   '("user" "model" "user" "model")))
+
+(fiveam:test test-busybox-delegate-openai
+  (check-delegated-turn
+   :openai
+   '("data: {\"choices\": [{\"delta\": {\"tool_calls\": [{\"index\": 0, \"id\": \"call-1\", \"function\": {\"name\": \"busybox\", \"arguments\": \"{\\\"args\\\":[\\\"ls\\\",\\\"--delegate\\\",\\\"-l\\\"]}\"}}]}}]}
+data: [DONE]"
+     "data: {\"choices\": [{\"delta\": {\"content\": \"Done\"}}]}
+data: [DONE]")
+   '("user" "assistant" "tool" "assistant")))
+
+(fiveam:test test-busybox-delegate-gemini
+  (check-delegated-turn
+   :gemini
+   '("data: {\"event_type\":\"interaction.created\",\"interaction\":{\"id\":\"session-1\"}}
+data: {\"event_type\":\"step.start\",\"step\":{\"id\":\"call-1\",\"type\":\"function_call\",\"name\":\"busybox\"}}
+data: {\"event_type\":\"step.delta\",\"delta\":{\"arguments\":\"{\\\"args\\\":[\\\"ls\\\",\\\"--delegate\\\",\\\"-l\\\"]}\"}}
+data: {\"event_type\":\"step.stop\"}
+data: {\"event_type\":\"interaction.completed\",\"interaction\":{\"id\":\"session-1\",\"model\":\"gemini-3.5-flash\",\"usage\":{\"total_input_tokens\":1,\"total_output_tokens\":1,\"total_tokens\":2}}}"
+     "data: {\"event_type\":\"interaction.created\",\"interaction\":{\"id\":\"session-2\"}}
+data: {\"event_type\":\"step.delta\",\"delta\":{\"type\":\"text\",\"text\":\"Done\"}}
+data: {\"event_type\":\"interaction.completed\",\"interaction\":{\"id\":\"session-2\",\"model\":\"gemini-3.5-flash\",\"usage\":{\"total_input_tokens\":2,\"total_output_tokens\":1,\"total_tokens\":3}}}")
+   '("user" "model")))
 
 (fiveam:test test-busybox-tool-refusals
   "The busybox tool needs :ENABLE-SHELL-P, a command and approval, and runs nothing without them."

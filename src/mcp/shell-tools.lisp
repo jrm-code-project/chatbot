@@ -210,13 +210,45 @@ processes that the program started and left behind are killed when it ends."
                       (truncate-command-text (decode-djos-output stderr)) overflow?)
               exit-code))))
 
+(defun command-report (label command directory stdout stderr exit-code timeout)
+  "Returns the text that tells the model how COMMAND ran."
+  (format nil (concatenate 'string
+                           "~&[~A Executed]~%"
+                           "Command: ~A~%"
+                           "Directory: ~A~%"
+                           "Exit Code: ~A~@[~%"
+                           "STDOUT:~%"
+                           "~A~]~@[~%"
+                           "STDERR:~%"
+                           "~A~]")
+          label command (namestring directory)
+          (command-exit-description exit-code timeout)
+          (and (string/= stdout "") stdout)
+          (and (string/= stderr "") stderr)))
+
+(defun delegated-command-result (label command directory stdout stderr exit-code timeout)
+  "Returns what COMMAND wrote as the reply to the user's prompt. What a reader would
+miss is added in brackets: a failure, or that there was no output."
+  (declare (ignore label directory))
+  (flet ((trim (text) (string-right-trim '(#\Space #\Tab #\Return #\Newline) text)))
+    (let ((output (remove "" (list (trim stdout) (trim stderr)) :test #'string=)))
+      (make-delegated-tool-result
+       (format nil "~{~A~^~%~}"
+               (append output
+                       (cond ((not (eql exit-code 0))
+                              (list (format nil "[~A: exit code ~A]" command
+                                            (command-exit-description exit-code timeout))))
+                             ((null output)
+                              (list (format nil "[~A: no output]" command))))))))))
+
 (defun run-approved-command (bot tool-name label command command-line timeout
-                             &optional (runner #'run-program-with-timeout))
+                             &key (runner #'run-program-with-timeout) (reporter #'command-report))
   "Runs COMMAND-LINE for TOOL-NAME for at most TIMEOUT seconds, after checking that BOT
 may run shell commands and that the user approves COMMAND, its readable form. A
 COMMAND-LINE string goes through the system shell; a list is run directly. LABEL names
 the interpreter in the returned report. RUNNER takes and returns what
-RUN-PROGRAM-WITH-TIMEOUT does."
+RUN-PROGRAM-WITH-TIMEOUT does; REPORTER takes what COMMAND-REPORT does, and returns the
+tool's result."
   (unless (chatbot-enable-shell-p bot)
     (error 'mcp-tool-execution-error
            :tool-name tool-name
@@ -232,19 +264,7 @@ RUN-PROGRAM-WITH-TIMEOUT does."
                         (format nil "~A command execution denied by user." label)))))
     (multiple-value-bind (stdout stderr exit-code)
         (funcall runner command-line dir timeout)
-      (format nil (concatenate 'string
-                               "~&[~A Executed]~%"
-                               "Command: ~A~%"
-                               "Directory: ~A~%"
-                               "Exit Code: ~A~@[~%"
-                               "STDOUT:~%"
-                               "~A~]~@[~%"
-                               "STDERR:~%"
-                               "~A~]")
-              label command (namestring dir)
-              (command-exit-description exit-code timeout)
-              (and (string/= stdout "") stdout)
-              (and (string/= stderr "") stderr)))))
+      (funcall reporter label command dir stdout stderr exit-code timeout))))
 
 (defun command-tool-argument (arguments tool-name)
   "Returns the required command string in ARGUMENTS."
@@ -280,15 +300,28 @@ RUN-PROGRAM-WITH-TIMEOUT does."
                           (python-command-line args)
                           (command-tool-timeout arguments tool-name))))
 
+(defun split-delegate-argument (args)
+  "Returns ARGS without --delegate, and whether it was there: right after the command name, or before it.
+Anywhere else it belongs to the command."
+  (let ((position (position "--delegate" args :test #'string= :end (min 2 (length args)))))
+    (if position
+        (values (append (subseq args 0 position) (nthcdr (1+ position) args)) t)
+        (values args nil))))
+
 (defun execute-busybox-tool (bot arguments tool-name)
-  "Runs the built-in busybox tool."
+  "Runs the built-in busybox tool. With --delegate its output is the reply to the user's prompt."
   (unless (busybox-available?)
     (error 'mcp-tool-execution-error
            :tool-name tool-name
            :reason (format nil "There is no ~A; it needs DJOS with its Linux disk." *busybox-program*)))
-  (let ((args (program-tool-arguments arguments tool-name "args must not be empty; name a BusyBox command.")))
-    (run-approved-command bot tool-name "BusyBox"
-                          (uiop:escape-sh-command (cons "busybox" args))
-                          (cons *busybox-program* args)
-                          (command-tool-timeout arguments tool-name)
-                          #'run-djos-program-with-timeout)))
+  (let ((empty-reason "args must not be empty; name a BusyBox command."))
+    (multiple-value-bind (args delegated?)
+        (split-delegate-argument (program-tool-arguments arguments tool-name empty-reason))
+      (when (endp args)
+        (error 'mcp-tool-execution-error :tool-name tool-name :reason empty-reason))
+      (run-approved-command bot tool-name "BusyBox"
+                            (uiop:escape-sh-command (cons "busybox" args))
+                            (cons *busybox-program* args)
+                            (command-tool-timeout arguments tool-name)
+                            :runner #'run-djos-program-with-timeout
+                            :reporter (if delegated? #'delegated-command-result #'command-report)))))

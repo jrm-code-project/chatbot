@@ -85,26 +85,46 @@ either recurse through the supplied STEP function or return the final turn resul
                      (error condition))))))
     (run-step initial-state initial-recursion-depth)))
 
+(defparameter +delegated-tool-result-note+ "The user has been given the output as your reply, which follows."
+  "What the history has as the result of a tool call whose output became the reply: providers want every
+call answered.")
+
 (defun provider-tool-call-results (bot tool-calls context-builder result-builder &key error-builder)
-  "Executes normalized TOOL-CALLS for BOT and returns provider-specific result payloads."
-  (map-chatbot-json-tool-call-results bot
-                                      tool-calls
-                                      context-builder
-                                      result-builder
-                                      :error-builder error-builder))
+  "Executes normalized TOOL-CALLS for BOT and returns provider-specific result payloads. The second value is
+NIL, or the reply to the user's prompt, when a call returned a DELEGATED-TOOL-RESULT: the turn then ends
+without another request, and the results of the other calls are only in the history."
+  (let* ((replies '())
+         (results (map-chatbot-json-tool-call-results
+                   bot
+                   tool-calls
+                   context-builder
+                   (lambda (id name arguments result tool-call)
+                     (funcall result-builder id name arguments
+                              (cond ((delegated-tool-result-p result)
+                                     (push (delegated-tool-result-text result) replies)
+                                     +delegated-tool-result-note+)
+                                    (t result))
+                              tool-call))
+                   :error-builder error-builder)))
+    (values results
+            (and replies (format nil "~{~A~^~%~}" (reverse replies))))))
 
 (defun continue-stateless-provider-tool-recursion (bot history-messages tool-calls
                                                        context-builder result-builder
                                                        recursion-message-builder continuation
-                                                       &key error-builder)
+                                                       &key error-builder reply-finisher)
  "Executes TOOL-CALLS, threads the resulting recursion messages into history,
-and then invokes CONTINUATION with the updated history and recursion messages."
- (let* ((tool-results (provider-tool-call-results bot
-                                                  tool-calls
-                                                  context-builder
-                                                  result-builder
-                                                  :error-builder error-builder))
-         (recursion-messages (funcall recursion-message-builder tool-calls tool-results)))
+and then invokes CONTINUATION with the updated history and recursion messages, or, when a
+tool's output is the reply, REPLY-FINISHER with these and the reply."
+ (multiple-value-bind (tool-results reply)
+     (provider-tool-call-results bot
+                                 tool-calls
+                                 context-builder
+                                 result-builder
+                                 :error-builder error-builder)
    (continue-stateless-tool-recursion history-messages
-                                      recursion-messages
-                                      continuation)))
+                                      (funcall recursion-message-builder tool-calls tool-results)
+                                      (if reply
+                                          (lambda (history recursion-messages)
+                                            (funcall reply-finisher history recursion-messages reply))
+                                          continuation))))
