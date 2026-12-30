@@ -3465,3 +3465,55 @@ New Line 3")))
       
     ;; 2. Verify evaluator returns NIL for non-KG sync tools
     (fiveam:is-false (evaluate-tool-after-execution-effects bot "writeFile" '((:path . "notes.txt")) "success-result"))))
+
+(defun call-mcp-tool-answering (json)
+  "Returns the result of an MCP tool whose server answers with the JSON text."
+  (let ((*mcp-call-tool-function* (lambda (server name arguments)
+                                    (declare (ignore server name arguments))
+                                    (cl-json:decode-json-from-string json))))
+    (default-execute-mcp-tool (make-instance 'mcp-server :name "answering") "tool" nil)))
+
+(fiveam:test test-mcp-result-is-an-error-only-when-it-says-so
+  "The Python MCP servers put isError in every result, and false must not fail the tool."
+  (fiveam:is (string= "12:00" (call-mcp-tool-answering
+                               "{\"content\":[{\"type\":\"text\",\"text\":\"12:00\"}],\"isError\":false}")))
+  (fiveam:is (string= "ok" (call-mcp-tool-answering
+                            "{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],\"isError\":null}")))
+  (fiveam:signals mcp-tool-execution-error
+    (call-mcp-tool-answering "{\"content\":[{\"type\":\"text\",\"text\":\"bad\"}],\"isError\":true}")))
+
+(fiveam:test test-mcp-tool-arguments-keep-empty-values
+  "Empty arrays and objects reach an MCP server as such, and not as the string \"nil\"."
+  (let ((sent '())
+        (tool (cl-json:decode-json-from-string
+               "{\"name\":\"t\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"list\":{\"type\":\"array\"},\"object\":{\"type\":\"object\"},\"flag\":{\"type\":\"boolean\"}}}}")))
+    (let ((*mcp-send-request-function*
+            (lambda (server method params &key timeout)
+              (declare (ignore server method timeout))
+              (push (cl-json:encode-json-to-string (json-encodable-value params)) sent)
+              nil)))
+      (dolist (json '("{}" "{\"list\":[],\"object\":{},\"flag\":false}"))
+        (default-mcp-call-tool nil "t" (normalize-chatbot-tool-arguments
+                                        :server tool (cl-json:decode-json-from-string json)))))
+    (destructuring-bind (full empty) sent
+      (fiveam:is (search "\"arguments\":{}" empty))
+      (fiveam:is (search "\"list\":[]" full))
+      (fiveam:is (search "\"object\":{}" full))
+      (fiveam:is (search "\"flag\":false" full)))))
+
+(fiveam:test test-minion-web-tools-stay-off-when-json-says-false
+  "A model's webTools false denies a minion the web tools, and null leaves its parent's setting."
+  (flet ((child-web-tools-p (arguments-json)
+           (let ((bot (conversation-chatbot (new-chat :backend :gemini :web-tools-p t))))
+             (execute-chatbot-tool-by-name-json-arguments bot "spawnMinion" arguments-json "test")
+             (chatbot-web-tools-p (conversation-chatbot (first (chatbot-subordinates bot)))))))
+    (fiveam:is-false (child-web-tools-p "{\"name\":\"Json-False\",\"webTools\":false}"))
+    (fiveam:is-true (child-web-tools-p "{\"name\":\"Json-True\",\"webTools\":true}"))
+    (fiveam:is-true (child-web-tools-p "{\"name\":\"Json-Null\",\"webTools\":null,\"model\":null}"))))
+
+(fiveam:test test-subordinate-spawn-may-have-null-in-its-name
+  (fiveam:is (null (getf (parse-subordinate-control-response "{\"reply\":\"r\",\"spawn\":null}") :spawn)))
+  (fiveam:is (string= "null-checker"
+                      (mcp-val "name" (getf (parse-subordinate-control-response
+                                             "{\"reply\":\"r\",\"spawn\":{\"name\":\"null-checker\",\"budget\":5}}")
+                                            :spawn)))))

@@ -107,6 +107,8 @@ excluding any tool named in *DISABLED-MCP-TOOL-NAMES*."
   (let* ((type (schema-field-value schema :type))
          (type-name (and type (string-downcase (princ-to-string type)))))
     (cond
+      ((and (null value) type-name (string= type-name "object"))
+       (empty-json-object))
       ((and type-name (string= type-name "object"))
        (let ((entries (schema-object-entries value))
              (properties (schema-field-value schema :properties)))
@@ -139,10 +141,19 @@ excluding any tool named in *DISABLED-MCP-TOOL-NAMES*."
            (t value))))
       (t value))))
 
+(defun normalize-builtin-tool-arguments (arguments)
+  "Returns ARGUMENTS, decoded from JSON, with true and false as T and NIL. An argument that is null is left
+out, since that is how some models say that they have no value for it."
+  (if (json-object-alist-p arguments)
+      (mapcar (lambda (entry)
+                (cons (car entry) (json-lisp-value (cdr entry))))
+              (remove +json-null+ arguments :key #'cdr))
+      arguments))
+
 (defun normalize-chatbot-tool-arguments (source tool arguments)
   "Normalizes ARGUMENTS for TOOL before execution when needed."
   (if (eq source :built-in)
-      arguments
+      (normalize-builtin-tool-arguments arguments)
       (let ((input-schema (mcp-val :input-schema tool)))
         (if input-schema
             (normalize-arguments-to-schema arguments input-schema)

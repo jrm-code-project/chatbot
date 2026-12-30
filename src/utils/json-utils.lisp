@@ -63,26 +63,41 @@
                          (stringp (car entry)))))
               value)))
 
-(defun json-encodable-value (value)
-  "Converts VALUE into a shape that cl-json will emit with JSON object semantics."
+(defun json-lisp-value (value)
+  "Returns VALUE, a decoded JSON value, with JSON's true as T, and its false and null as NIL. JSONX has all
+three decoded as objects, which count as true, so a flag or an optional field must not be tested without this."
   (cond
-    ((null value) nil)
+    ((eq value +json-true+) t)
+    ((or (eq value +json-false+) (eq value +json-null+)) nil)
+    (t value)))
+
+(defun json-field (object key)
+  "Returns the JSON-LISP-VALUE of the field KEY, a keyword, in OBJECT, a decoded JSON object. A null in place
+of OBJECT has no fields."
+  (json-lisp-value (cdr (assoc key (json-lisp-value object)))))
+
+(defun json-encodable-value (value &optional empty)
+  "Converts VALUE into a shape that cl-json will emit with JSON object semantics. EMPTY replaces every NIL.
+Give #() for a VALUE that was decoded from JSON: there NIL was an empty array or object, and as it stands
+it would be emitted as the string \"nil\"."
+  (cond
+    ((null value) empty)
     ((stringp value) value)
-    ((vectorp value) (map 'vector #'json-encodable-value value))
+    ((vectorp value) (map 'vector (lambda (element) (json-encodable-value element empty)) value))
     ((hash-table-p value)
      (let ((result (make-hash-table :test 'equal)))
        (maphash (lambda (key nested-value)
                   (setf (gethash (json-key-string key) result)
-                        (json-encodable-value nested-value)))
+                        (json-encodable-value nested-value empty)))
                 value)
        result))
     ((json-object-alist-p value)
      (let ((result (make-hash-table :test 'equal)))
        (dolist (entry value result)
          (setf (gethash (json-key-string (car entry)) result)
-               (json-encodable-value (cdr entry))))))
+               (json-encodable-value (cdr entry) empty)))))
     ((listp value)
-     (mapcar #'json-encodable-value value))
+     (mapcar (lambda (element) (json-encodable-value element empty)) value))
     (t value)))
 
 (defun sanitize-gemini-schema (schema)

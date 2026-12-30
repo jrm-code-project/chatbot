@@ -197,9 +197,9 @@ Media results are returned as native image/audio/video content parts."
   "Updates STREAM-STATE for one Gemini step.start EVENT."
   (let* ((step (cdr (assoc :step event)))
          (type (cdr (assoc :type step)))
-         (id (cdr (assoc :id step)))
+         (id (json-field step :id))
          (name (cdr (assoc :name step)))
-         (signature (cdr (assoc :signature step))))
+         (signature (json-field step :signature)))
     (when (string= type "function_call")
       (setf (getf stream-state :active-fn-call)
            (gemini-empty-function-call id name signature))))
@@ -209,7 +209,7 @@ Media results are returned as native image/audio/video content parts."
   "Updates STREAM-STATE for one Gemini step DELTA."
   (let* ((delta-type (cdr (assoc :type delta)))
          (delta-text (cdr (assoc :text delta)))
-         (delta-args (cdr (assoc :arguments delta)))
+         (delta-args (json-field delta :arguments))
          (active-fn-call (gemini-stream-state-active-fn-call stream-state)))
     (cond
       ((and (string= delta-type "text")

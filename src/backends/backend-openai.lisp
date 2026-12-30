@@ -186,10 +186,10 @@ only calls tools would be encoded as the string \"nil\"."
 (defun accumulate-openai-tool-call (accumulated-tool-calls tool-call)
   "Merges one streaming TOOL-CALL delta into ACCUMULATED-TOOL-CALLS."
   (let* ((index (cdr (assoc :index tool-call)))
-         (id (cdr (assoc :id tool-call)))
-         (function (cdr (assoc :function tool-call)))
-         (name (cdr (assoc :name function)))
-         (args (cdr (assoc :arguments function)))
+         (id (json-field tool-call :id))
+         (function (json-field tool-call :function))
+         (name (json-field function :name))
+         (args (json-field function :arguments))
          (existing (ensure-openai-tool-call-entry accumulated-tool-calls index)))
     (when id
       (setf (cdr (assoc :id existing)) id))
@@ -201,7 +201,7 @@ only calls tools would be encoded as the string \"nil\"."
 
 (defun handle-openai-stream-delta (delta callback full-text accumulated-tool-calls)
   "Applies one streaming DELTA to FULL-TEXT and ACCUMULATED-TOOL-CALLS."
-  (let ((tool-calls (cdr (assoc :tool--calls delta)))
+  (let ((tool-calls (json-field delta :tool--calls))
         (delta-text (cdr (assoc :content delta))))
     (when (and (stringp delta-text) (string/= delta-text ""))
       (append-string-to-buffer full-text delta-text)
@@ -213,9 +213,9 @@ only calls tools would be encoded as the string \"nil\"."
 
 (defun parse-openai-stream-event (event callback full-text accumulated-tool-calls)
   "Applies one parsed SSE EVENT to FULL-TEXT and ACCUMULATED-TOOL-CALLS."
-  (let* ((choices (cdr (assoc :choices event)))
+  (let* ((choices (json-field event :choices))
          (first-choice (car choices))
-         (delta (cdr (assoc :delta first-choice))))
+         (delta (json-field first-choice :delta)))
     (when delta
       (handle-openai-stream-delta delta callback full-text accumulated-tool-calls))))
 
@@ -233,7 +233,7 @@ only calls tools would be encoded as the string \"nil\"."
                               (alexandria:starts-with-subseq "data: [DONE]" line)))
                do (let ((event (parse-sse-event line)))
                     (when event
-                      (let ((found-usage (cdr (assoc :usage event))))
+                      (let ((found-usage (json-field event :usage)))
                         (when found-usage
                           (setf usage found-usage)))
                       (parse-openai-stream-event event
@@ -264,12 +264,11 @@ only calls tools would be encoded as the string \"nil\"."
 (defun normalize-openai-usage (raw-usage)
   "Converts raw OpenAI/Grok usage alist into canonical chatbot usage keys."
   (when raw-usage
-    (let* ((prompt-tokens (cdr (assoc :prompt--tokens raw-usage)))
-           (completion-tokens (cdr (assoc :completion--tokens raw-usage)))
-           (total-tokens (cdr (assoc :total--tokens raw-usage)))
-           (prompt-details (cdr (assoc :prompt--tokens--details raw-usage)))
-           (cached-tokens (and prompt-details
-                               (cdr (assoc :cached--tokens prompt-details)))))
+    (let* ((prompt-tokens (json-field raw-usage :prompt--tokens))
+           (completion-tokens (json-field raw-usage :completion--tokens))
+           (total-tokens (json-field raw-usage :total--tokens))
+           (prompt-details (json-field raw-usage :prompt--tokens--details))
+           (cached-tokens (json-field prompt-details :cached--tokens)))
       (list (cons :total-input-tokens prompt-tokens)
             (cons :total-output-tokens completion-tokens)
             (cons :total-cached-tokens cached-tokens)

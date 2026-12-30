@@ -186,7 +186,7 @@ REASON-BUILDER is called with each pending request ID."
   (let* ((id (mcp-val :id json-data))
          (method (mcp-val :method json-data))
          (result (mcp-val :result json-data))
-         (error-data (mcp-val :error json-data)))
+         (error-data (json-lisp-value (mcp-val :error json-data))))
     (when (mcp-tool-list-change-notification-p method)
       (log-prefixed-message "MCP INFO"
                             (format nil "(~A) Tool list changed; invalidating cache."
@@ -329,10 +329,13 @@ REASON-BUILDER is called with each pending request ID."
         response)))
 
 (defun default-mcp-call-tool (server name arguments)
-  "Invokes a tool on the server with arguments."
+  "Invokes a tool on the server with arguments. No arguments are sent as an empty object, and an empty
+value among them as an empty array."
   (mcp-send-request server "tools/call"
                     `((:name . ,name)
-                      (:arguments . ,arguments))))
+                      (:arguments . ,(if arguments
+                                         (json-encodable-value arguments #())
+                                         (empty-json-object))))))
 
 (defun mcp-call-tool (server name arguments)
   "Invokes a tool on the server, honoring the configured test seam when present."

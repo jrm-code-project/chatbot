@@ -470,7 +470,7 @@ Returns a plist: (:directory <directory-path-or-nil> :fallback-p <boolean>)."
                         ("name" . ,(mcp-val :name entity))
                         ("entityType" . ,(or (mcp-val :entity-type entity)
                                              (mcp-val "entityType" entity)))
-                        ("observations" . ,(json-array-elements (mcp-val :observations entity))))))
+                        ("observations" . ,(coerce (json-array-elements (mcp-val :observations entity)) 'vector)))))
                    (json-array-elements (mcp-val :entities graph)))
            (mapcar (lambda (relation)
                      (cl-json:encode-json-to-string

@@ -18,7 +18,7 @@
          (raw-args (and args-entry (cdr args-entry)))
          (payload-args (if args-entry
                            (if raw-args
-                               (json-encodable-value raw-args)
+                               (json-encodable-value raw-args #())
                                (empty-json-object))
                            nil)))
     (remove nil

@@ -331,12 +331,9 @@ Do not add commentary before or after the JSON. Do not wrap it in Markdown."
     (ensure-json-object-only-keys payload '("reply" "spawn") '() context)
     (let* ((reply (require-non-empty-json-string (mcp-val "reply" payload) "reply" context))
            (raw-spawn (mcp-val "spawn" payload))
-           (spawn (if (or (null raw-spawn)
-                          (eq raw-spawn :null)
-                          (search "null"
-                                  (string-downcase (princ-to-string raw-spawn))))
+           (spawn (if (member raw-spawn '(:null "null") :test #'equalp)
                       nil
-                      raw-spawn)))
+                      (json-lisp-value raw-spawn))))
       (when spawn
         (unless (json-object-alist-p spawn)
           (error "Invalid ~A payload: spawn must be null or a JSON object." context))
@@ -464,6 +461,7 @@ Do not add commentary before or after the JSON. Do not wrap it in Markdown."
                                           (mcp-val :budget arguments))))
                              (and val (numberp val) val)))
          (web-tools-p (let ((cell (or (assoc "webTools" arguments :test #'string-equal)
+                                      (assoc :web-tools arguments :test #'eq)
                                       (assoc :web-tools-p arguments :test #'eq)
                                       (assoc :webTools arguments :test #'eq))))
                         (if cell

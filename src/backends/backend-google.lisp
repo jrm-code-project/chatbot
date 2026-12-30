@@ -28,7 +28,7 @@
 
 (defun google-json-true-p (value)
   "Returns true when VALUE represents a JSON true boolean."
-  (typecase value
+  (typecase (json-lisp-value value)
     (null nil)
     (number (not (zerop value)))
     (string (not (member (string-downcase value)
@@ -250,7 +250,7 @@
           (cons :name (cdr (assoc :name fn-call)))
           (cons :arguments (coerce (cl-json:encode-json-to-string
                                     (if raw-args
-                                        (json-encodable-value raw-args)
+                                        (json-encodable-value raw-args #())
                                         (empty-json-object)))
                                    'simple-string))
           (cons :raw-args raw-args)
@@ -310,7 +310,7 @@ Media results are attached as functionResponse inlineData parts."
   (let* ((name (cdr (assoc :name tool-call)))
         (raw-args (cdr (assoc :raw-args tool-call)))
         (payload-args (if raw-args
-                          (json-encodable-value raw-args)
+                          (json-encodable-value raw-args #())
                           (empty-json-object)))
         (thought-signature (cdr (assoc :thought-signature tool-call))))
     (append

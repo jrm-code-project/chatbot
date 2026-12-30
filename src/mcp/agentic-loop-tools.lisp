@@ -465,6 +465,7 @@
                 (normalize-builtin-tool-string-argument
                  (or (mcp-val "goal" arguments)
                      (mcp-val "contextSummary" arguments)
+                     (mcp-val :context-summary arguments)
                      (mcp-val "context_summary" arguments)
                      (mcp-val :goal arguments))
                  "goal"
@@ -498,6 +499,7 @@
                                                (mcp-val :budget arguments))))
                                   (and val (numberp val) val)))
               (web-tools-p (let ((cell (or (assoc "webTools" arguments :test #'string-equal)
+                                           (assoc :web-tools arguments :test #'eq)
                                            (assoc :web-tools-p arguments :test #'eq)
                                            (assoc :webTools arguments :test #'eq))))
                              (if cell

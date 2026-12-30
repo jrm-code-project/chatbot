@@ -1640,3 +1640,15 @@ RESPOND returns for it."
            (fiveam:is (eq :low (chatbot-thinking-level
                                 (conversation-chatbot (new-chat-persona "thinker"))))))
       (uiop:delete-directory-tree home :validate t))))
+
+(fiveam:test test-google-decoded-flags-and-empty-arguments
+  "A part with thought false is visible text, and empty tool arguments are not the string \"nil\"."
+  (let ((response (parse-google-response
+                   "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Hmm\",\"thought\":true},{\"text\":\"Hi\",\"thought\":false},{\"functionCall\":{\"name\":\"f\",\"args\":{\"list\":[],\"flag\":false}}}]}}]}")))
+    (fiveam:is (string= "Hi" (getf response :final-text)))
+    (fiveam:is (string= "Hmm" (getf response :thought-text)))
+    (let ((call (google-part->tool-call (first (getf response :function-call-parts)))))
+      (dolist (json (list (cdr (assoc :arguments call))
+                          (cl-json:encode-json-to-string (google-tool-call-part call))))
+        (fiveam:is (search "\"list\":[]" json))
+        (fiveam:is (search "\"flag\":false" json))))))

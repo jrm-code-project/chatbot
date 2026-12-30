@@ -56,7 +56,7 @@ Tools named in *DISABLED-MCP-TOOL-NAMES* are treated as not found."
   (let ((flag (or (mcp-val "isError" response)
                   (mcp-val :is-error response)
                   (mcp-val :is_error response))))
-    (not (null flag))))
+    (and (json-lisp-value flag) t)))
 
 (defun mcp-tool-result-fallback-payload (response)
   "Returns the most useful non-text payload available on RESPONSE, or NIL."
@@ -85,7 +85,7 @@ Tools named in *DISABLED-MCP-TOOL-NAMES* are treated as not found."
         (dolist (item content)
           (let ((type (mcp-val :type item))
                 (text (mcp-val :text item)))
-            (when (and (string= type "text") text)
+            (when (and (string= type "text") (stringp text))
               (push text result-texts))))
         (if result-texts
             (format nil "~{~A~^~%~}" (nreverse result-texts))

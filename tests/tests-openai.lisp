@@ -1230,3 +1230,22 @@ data: [DONE]")
           (fiveam:is (= 48 (cdr (assoc :total-output-tokens normalized))))
           (fiveam:is (= 98 (cdr (assoc :total-cached-tokens normalized))))
           (fiveam:is (= 173 (cdr (assoc :total-tokens normalized)))))))))
+
+(fiveam:test test-openai-stream-tolerates-null-fields
+  "Null fields in a stream are no tool calls, text or usage, and do not replace what came before them."
+  (let ((state (collect-openai-stream-state
+                (make-string-input-stream
+                 (format nil "~{data: ~A~%~}"
+                         '("{\"choices\":[{\"delta\":{\"content\":\"Hi\",\"tool_calls\":null}}],\"usage\":null}"
+                           "{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c1\",\"function\":{\"name\":\"f\",\"arguments\":null}}]}}]}"
+                           "{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":null,\"function\":{\"name\":null,\"arguments\":\"{}\"}}]}}]}"
+                           "{\"choices\":[],\"usage\":{\"prompt_tokens\":7,\"prompt_tokens_details\":null}}"
+                           "{\"choices\":[{\"delta\":null}],\"usage\":null}"
+                           "[DONE]")))
+                nil 5)))
+    (destructuring-bind (call) (accumulated-openai-tool-calls (getf state :accumulated-tool-calls))
+      (fiveam:is (string= "c1" (cdr (assoc :id call))))
+      (fiveam:is (string= "f" (cdr (assoc :name call))))
+      (fiveam:is (string= "{}" (cdr (assoc :arguments call)))))
+    (fiveam:is (string= "Hi" (getf state :text)))
+    (fiveam:is (= 7 (cdr (assoc :total-input-tokens (normalize-openai-usage (getf state :usage))))))))
