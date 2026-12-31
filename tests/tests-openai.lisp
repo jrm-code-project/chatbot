@@ -1107,6 +1107,20 @@ data: [DONE]")
               (fiveam:is (string= "file-grok-key-from-localappdata" (grok-api-key))))))
       (uiop:delete-directory-tree appdata-dir :validate t))))
 
+(fiveam:test test-key-files-follow-xdg-config-home
+  "XDG_CONFIG_HOME comes before LOCALAPPDATA, with or without a slash at its end; an empty one does not count."
+  (flet ((paths (&rest environment)
+           (call-with-runtime-context
+            (make-runtime-context :getenv-function (lambda (name) (getf environment (intern name "KEYWORD"))))
+            (lambda ()
+              (let ((*user-homedir-pathname-function* (lambda () #p"/home/")))
+                (list (grok-api-key-file-path) (xai-management-key-file-path) (texttospeech-api-key-file-path)))))))
+    (let ((from-xdg '(#p"/config/X/api-key" #p"/config/X/management-key" #p"/config/googleapis/texttospeech/apikey")))
+      (fiveam:is (equal from-xdg (paths :xdg_config_home "/config" :localappdata "/local")))
+      (fiveam:is (equal from-xdg (paths :xdg_config_home "/config/"))))
+    (fiveam:is (equal #p"/local/config/X/api-key" (first (paths :xdg_config_home "" :localappdata "/local"))))
+    (fiveam:is (equal #p"/home/AppData/Local/config/X/api-key" (first (paths))))))
+
 (fiveam:test test-xai-management-key-resolution
   (let ((*xai-management-key* "explicit-mgmt-key"))
     (fiveam:is (string= "explicit-mgmt-key" (xai-management-key))))

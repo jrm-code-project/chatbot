@@ -18,16 +18,16 @@
   "The base REST endpoint for the Grok API.")
 
 (defparameter *grok-api-key* nil
-  "The API key for the Grok API. If nil, reads from AppData/Local/config/X/api-key or checks GROK_API_KEY environment variable.")
+  "The API key for the Grok API. If nil, reads from X/api-key in the configuration directory or checks GROK_API_KEY environment variable.")
 
 (defparameter *xai-management-key* nil
-  "The xAI management key. If nil, reads from AppData/Local/config/X/management-key or checks XAI_MANAGEMENT_KEY environment variable.")
+  "The xAI management key. If nil, reads from X/management-key in the configuration directory or checks XAI_MANAGEMENT_KEY environment variable.")
 
 (defparameter *texttospeech-base-url* "https://texttospeech.googleapis.com/v1"
   "The base REST endpoint for the Google Cloud Text-to-Speech API.")
 
 (defparameter *texttospeech-api-key* nil
-  "The API key for the Google Cloud Text-to-Speech API. If nil, reads from AppData/Local/config/googleapis/texttospeech/apikey.
+  "The API key for the Google Cloud Text-to-Speech API. If nil, reads from googleapis/texttospeech/apikey in the configuration directory.
 When no key can be found, text-to-speech playback is skipped (not an error).")
 
 (defparameter *getenv-function* #'uiop:getenv
@@ -127,16 +127,25 @@ intends to dispatch the summarization request to a different backend."
   (or *openai-api-key*
       (funcall (current-getenv-function) "OPENAI_API_KEY")))
 
+(defun user-config-file-path (relative)
+  "Returns the path of the file RELATIVE in the user's configuration directory: XDG_CONFIG_HOME when it is
+set, as on DJOS with the host's directory mounted, else AppData/Local/config/."
+  (flet ((directory-variable (name)
+           (let ((value (funcall (current-getenv-function) name)))
+             (and value (string/= value "") (uiop:ensure-directory-pathname value)))))
+    (merge-pathnames relative
+                     (or (directory-variable "XDG_CONFIG_HOME")
+                         (merge-pathnames "config/"
+                                          (or (directory-variable "LOCALAPPDATA")
+                                              (merge-pathnames "AppData/Local/"
+                                                               (funcall *user-homedir-pathname-function*))))))))
+
 (defun grok-api-key-file-path ()
-  "Constructs the target path for the Grok API key stored in AppData/Local/config/X/api-key."
-  (let* ((local-app-data (funcall (current-getenv-function) "LOCALAPPDATA"))
-         (home (funcall *user-homedir-pathname-function*)))
-    (if (and local-app-data (string/= local-app-data ""))
-        (merge-pathnames "config/X/api-key" (uiop:ensure-directory-pathname local-app-data))
-        (merge-pathnames "AppData/Local/config/X/api-key" home))))
+  "Returns the path of the file with the Grok API key."
+  (user-config-file-path "X/api-key"))
 
 (defun grok-api-key ()
-  "Returns the Grok API key. First checks *grok-api-key*, then reads from AppData/Local/config/X/api-key,
+  "Returns the Grok API key. First checks *grok-api-key*, then reads from X/api-key in the configuration directory,
 and falls back to the GROK_API_KEY environment variable."
   (or *grok-api-key*
       (let ((path (grok-api-key-file-path)))
@@ -145,16 +154,12 @@ and falls back to the GROK_API_KEY environment variable."
             (funcall (current-getenv-function) "GROK_API_KEY")))))
 
 (defun xai-management-key-file-path ()
-  "Constructs the target path for the xAI management key stored in AppData/Local/config/X/management-key."
-  (let* ((local-app-data (funcall (current-getenv-function) "LOCALAPPDATA"))
-         (home (funcall *user-homedir-pathname-function*)))
-    (if (and local-app-data (string/= local-app-data ""))
-        (merge-pathnames "config/X/management-key" (uiop:ensure-directory-pathname local-app-data))
-        (merge-pathnames "AppData/Local/config/X/management-key" home))))
+  "Returns the path of the file with the xAI management key."
+  (user-config-file-path "X/management-key"))
 
 (defun xai-management-key ()
   "Returns the xAI management key. First checks *xai-management-key*, then reads from
-AppData/Local/config/X/management-key, and falls back to the XAI_MANAGEMENT_KEY environment variable."
+X/management-key in the configuration directory, and falls back to the XAI_MANAGEMENT_KEY environment variable."
   (or *xai-management-key*
       (let ((path (xai-management-key-file-path)))
         (if (probe-file path)
@@ -162,16 +167,12 @@ AppData/Local/config/X/management-key, and falls back to the XAI_MANAGEMENT_KEY 
             (funcall (current-getenv-function) "XAI_MANAGEMENT_KEY")))))
 
 (defun texttospeech-api-key-file-path ()
-  "Constructs the target path for the Text-to-Speech API key stored in AppData/Local/config/googleapis/texttospeech/apikey."
-  (let* ((local-app-data (funcall (current-getenv-function) "LOCALAPPDATA"))
-         (home (funcall *user-homedir-pathname-function*)))
-    (if (and local-app-data (string/= local-app-data ""))
-        (merge-pathnames "config/googleapis/texttospeech/apikey" (uiop:ensure-directory-pathname local-app-data))
-        (merge-pathnames "AppData/Local/config/googleapis/texttospeech/apikey" home))))
+  "Returns the path of the file with the Text-to-Speech API key."
+  (user-config-file-path "googleapis/texttospeech/apikey"))
 
 (defun texttospeech-api-key ()
   "Returns the Text-to-Speech API key, or NIL when unconfigured.
-First checks *texttospeech-api-key*, then reads from AppData/Local/config/googleapis/texttospeech/apikey.
+First checks *texttospeech-api-key*, then reads from googleapis/texttospeech/apikey in the configuration directory.
 Unlike other provider API keys, a missing key is not an error: callers should log and skip
 text-to-speech playback when this returns NIL."
   (or *texttospeech-api-key*
