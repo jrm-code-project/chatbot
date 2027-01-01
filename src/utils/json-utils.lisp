@@ -100,13 +100,32 @@ it would be emitted as the string \"nil\"."
      (mapcar (lambda (element) (json-encodable-value element empty)) value))
     (t value)))
 
+(defun json-schema-type-union? (value)
+  "Returns true when VALUE, found under \"type\" in a decoded JSON schema, is a list of type names such as
+[\"boolean\", \"string\"]. It is false for the schema of a property that happens to be named \"type\"."
+  (and (typep value 'sequence)
+       (not (stringp value))
+       (plusp (length value))
+       (every #'stringp value)))
+
+(defun json-schema-union-type (type-names)
+  "Returns the one type name that stands for the union TYPE-NAMES: the first that is not \"null\", if any.
+Gemini accepts only a single type, and a value of any one of the types satisfies the tool."
+  (or (find "null" type-names :test-not #'string=)
+      "null"))
+
 (defun sanitize-gemini-schema (schema)
-  "Converts tool schemas into Gemini-compatible JSON objects."
+  "Converts tool schemas into Gemini-compatible JSON objects. A \"type\" that is a list of types becomes a
+single type."
   (labels ((object-value (key-name value)
-             (if (and (string= key-name "properties")
-                      (null value))
-                 (empty-json-object)
-                 (sanitize-gemini-schema value)))
+             (cond
+               ((and (string= key-name "properties")
+                     (null value))
+                (empty-json-object))
+               ((and (string= key-name "type")
+                     (json-schema-type-union? value))
+                (json-schema-union-type value))
+               (t (sanitize-gemini-schema value))))
            (copy-object-entries (result entries)
              (dolist (entry entries result)
                (let* ((key (car entry))

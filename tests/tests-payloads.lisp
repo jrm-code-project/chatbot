@@ -428,6 +428,29 @@
     (fiveam:is (equal '("entityName" "entityType" "source_timezone" "nextThoughtNeeded")
                       (coerce required 'list)))))
 
+(fiveam:test test-gemini-schema-type-unions
+  "Gemini rejects a request in which a tool's schema has a list of types, as the
+sequential-thinking MCP server's has."
+  (flet ((property-type (schema name)
+           (gethash "type" (gethash name (gethash "properties" (gemini-tool-parameters schema))))))
+    (let ((schema (json:decode-json-from-string
+                   "{\"type\": \"object\",
+                     \"properties\": {\"thought\": {\"type\": \"string\"},
+                                      \"nextThoughtNeeded\": {\"type\": [\"boolean\", \"string\"]},
+                                      \"limit\": {\"type\": [\"null\", \"integer\"]},
+                                      \"type\": {\"type\": [\"string\", \"null\"]}},
+                     \"required\": [\"thought\", \"nextThoughtNeeded\"]}")))
+      (fiveam:is (equal "string" (property-type schema "thought")))
+      (fiveam:is (equal "boolean" (property-type schema "nextThoughtNeeded")))
+      (fiveam:is (equal "integer" (property-type schema "limit")))
+      (fiveam:is (equal "string" (property-type schema "type")))
+      (fiveam:is (equal '("thought" "nextThoughtNeeded")
+                        (coerce (gethash "required" (gemini-tool-parameters schema)) 'list))))
+    (fiveam:is (equal "boolean"
+                      (property-type '((:type . "object")
+                                       (:properties (:flag (:type . #("boolean" "string")))))
+                                     "flag")))))
+
 (fiveam:test test-interaction-payload-includes-mcp-tools
   (let* ((bot (make-instance 'chatbot :model "gemini-3.5-flash"))
         (tool '((:name . "lookup_time")
