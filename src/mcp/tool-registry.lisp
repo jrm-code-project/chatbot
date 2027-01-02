@@ -143,12 +143,15 @@ excluding any tool named in *DISABLED-MCP-TOOL-NAMES*."
 
 (defun normalize-builtin-tool-arguments (arguments)
   "Returns ARGUMENTS, decoded from JSON, with true and false as T and NIL. An argument that is null is left
-out, since that is how some models say that they have no value for it."
-  (if (json-object-alist-p arguments)
-      (mapcar (lambda (entry)
-                (cons (car entry) (json-lisp-value (cdr entry))))
-              (remove +json-null+ arguments :key #'cdr))
-      arguments))
+out, since that is how some models say that they have no value for it. No arguments at all are NIL, and not
+the hash table of EMPTY-JSON-OBJECT, in which the handlers could not look for an optional one."
+  (cond ((json-object-alist-p arguments)
+         (mapcar (lambda (entry)
+                   (cons (car entry) (json-lisp-value (cdr entry))))
+                 (remove +json-null+ arguments :key #'cdr)))
+        ((and (hash-table-p arguments) (zerop (hash-table-count arguments)))
+         nil)
+        (t arguments)))
 
 (defun normalize-chatbot-tool-arguments (source tool arguments)
   "Normalizes ARGUMENTS for TOOL before execution when needed."

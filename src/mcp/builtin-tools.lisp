@@ -182,6 +182,45 @@ before the next one. TEXT must not be empty."
                                                 (:description . "The absolute URL of the web page to fetch.")))))
                       (:required . ("url"))))))
 
+(defun builtin-time-zone-argument (role)
+  "Returns the schema of an optional argument of the time tools. ROLE says what the time zone is for."
+  `((:type . "string")
+    (:description . ,(format nil "~A, as an IANA name such as America/New_York or Europe/London. If omitted, it is this machine's own time zone, ~A."
+                             role (local-time-zone-name)))))
+
+(defun builtin-get-current-time-tool ()
+  "Returns the built-in getCurrentTime tool definition."
+  `((:name . "getCurrentTime")
+    (:description . "Returns the current date, time and day of the week in a time zone.")
+    (:input-schema . ((:type . "object")
+                      (:properties . (("timezone" . ,(builtin-time-zone-argument "The time zone"))))))))
+
+(defun builtin-convert-time-tool ()
+  "Returns the built-in convertTime tool definition."
+  `((:name . "convertTime")
+    (:description . "Converts a time of today from one time zone to another.")
+    (:input-schema . ((:type . "object")
+                      (:properties . (("time" . ((:type . "string")
+                                                 (:description . "The time to convert, in 24-hour form (HH:MM).")))
+                                      ("sourceTimezone" . ,(builtin-time-zone-argument "The time zone to convert from"))
+                                      ("targetTimezone" . ,(builtin-time-zone-argument "The time zone to convert to"))))
+                      (:required . ("time"))))))
+
+(defun builtin-get-time-ago-tool ()
+  "Returns the built-in getTimeAgo tool definition."
+  `((:name . "getTimeAgo")
+    (:description . "Returns the date, time and day of the week in a time zone as they were the given days, hours, minutes and seconds ago. The spans are added together.")
+    (:input-schema . ((:type . "object")
+                      (:properties . (("timezone" . ,(builtin-time-zone-argument "The time zone"))
+                                      ("daysAgo" . ((:type . "number")
+                                                    (:description . "Days before now, of 24 hours each (default 0).")))
+                                      ("hoursAgo" . ((:type . "number")
+                                                     (:description . "Hours before now (default 0).")))
+                                      ("minutesAgo" . ((:type . "number")
+                                                       (:description . "Minutes before now (default 0).")))
+                                      ("secondsAgo" . ((:type . "number")
+                                                       (:description . "Seconds before now (default 0).")))))))))
+
 (defun builtin-narc-peek-tool ()
   "Returns the built-in narcPeek tool definition."
   '((:name . "narcPeek")
@@ -607,6 +646,9 @@ before the next one. TEXT must not be empty."
         (push (cons :built-in (builtin-fetch-url-tool)) tools)
         (push (cons :built-in (builtin-directory-tool)) tools)
         (push (cons :built-in (builtin-read-file-lines-tool)) tools)
+        (push (cons :built-in (builtin-get-current-time-tool)) tools)
+        (push (cons :built-in (builtin-convert-time-tool)) tools)
+        (push (cons :built-in (builtin-get-time-ago-tool)) tools)
         (nreverse tools))
       (let ((tools nil))
         (push (cons :built-in (builtin-load-skill-tool)) tools)
@@ -631,6 +673,9 @@ before the next one. TEXT must not be empty."
         (push (cons :built-in (builtin-submit-plan-tool)) tools)
         (push (cons :built-in (builtin-abort-plan-tool)) tools)
         (push (cons :built-in (builtin-invoke-planner-tool)) tools)
+        (push (cons :built-in (builtin-get-current-time-tool)) tools)
+        (push (cons :built-in (builtin-convert-time-tool)) tools)
+        (push (cons :built-in (builtin-get-time-ago-tool)) tools)
         (when (chatbot-web-tools-p bot)
           (push (cons :built-in (builtin-hyperspec-search-tool)) tools)
           (push (cons :built-in (builtin-web-search-tool)) tools)

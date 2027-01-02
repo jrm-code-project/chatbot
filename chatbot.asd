@@ -12,6 +12,7 @@
                "function"
                "google"
                "jsonx"
+               "local-time"
                "named-let"
                "series"
                "str"
@@ -67,7 +68,7 @@
      (:file "agentic-loop-worker" :pathname "orchestration/agentic-loop-worker" :depends-on ("package" "vars" "data" "logging" "agentic-loop-state"))
      (:file "agentic-loop-monitor" :pathname "orchestration/agentic-loop-monitor" :depends-on ("package" "vars" "data" "logging" "agentic-loop-state" "agentic-loop-worker"))
      (:file "agentic-loop-tools" :pathname "mcp/agentic-loop-tools" :depends-on ("package" "vars" "data" "mcp" "tool-arguments" "agentic-loop-worker"))
-     (:file "builtin-registrations" :pathname "mcp/builtin-registrations" :depends-on ("package" "vars" "data" "json-utils" "builtin-dispatch" "mcp" "tool-arguments" "filesystem-tools" "chatbot-state-tools" "eval-grounding-tools" "git-tools" "shell-tools" "planner-minion-tools" "agentic-loop-worker" "agentic-loop-tools"))
+     (:file "builtin-registrations" :pathname "mcp/builtin-registrations" :depends-on ("package" "vars" "data" "json-utils" "builtin-dispatch" "mcp" "tool-arguments" "filesystem-tools" "chatbot-state-tools" "eval-grounding-tools" "git-tools" "shell-tools" "planner-minion-tools" "agentic-loop-worker" "agentic-loop-tools" "time-tools"))
      (:file "tool-execution"     :pathname "mcp/tool-execution" :depends-on ("package" "vars" "data" "json-utils" "builtin-tools" "builtin-dispatch" "mcp-dispatch" "tool-registry" "mcp" "tool-arguments" "filesystem-tools" "chatbot-state-tools" "eval-grounding-tools" "git-tools" "shell-tools" "planner-minion-tools" "agentic-loop-worker" "agentic-loop-tools" "builtin-registrations" "lisp-vector-store"))
      (:file "attachment-paths"   :pathname "attachments/attachment-paths" :depends-on ("package" "vars"))
      (:file "attachment-mime"    :pathname "attachments/attachment-mime" :depends-on ("package"))
@@ -100,6 +101,8 @@
      (:file "screenshot-tools"   :pathname "tools/screenshot-tools" :depends-on ("package" "attachment-paths" "chat"))
      (:file "facecam"            :pathname "tools/facecam" :depends-on ("package"))
      (:file "narc"               :pathname "tools/narc" :depends-on ("package" "attachment-paths" "chat" "facecam"))
+     (:file "time-zones"         :pathname "tools/time-zones" :depends-on ("package"))
+     (:file "time-tools"         :pathname "tools/time-tools" :depends-on ("package" "json-utils" "mcp" "tool-registry" "tool-arguments" "time-zones"))
      (:file "news-tools"         :pathname "tools/news-tools" :depends-on ("package" "chat"))))))
 
 (defsystem "chatbot/chromadb"
@@ -140,6 +143,7 @@
      (:file "tests-chromadb"     :depends-on ("tests"))
      (:file "tests-vector-store" :depends-on ("tests" "tests-fact-cards"))
      (:file "tests-tts"          :depends-on ("tests"))
+     (:file "tests-time"         :depends-on ("tests"))
      (:file "tests-turns"        :depends-on ("tests"))
      (:file "tests-repl"         :depends-on ("tests" "tests-turns"))
      (:file "tests-fact-cards"   :depends-on ("tests"))))))

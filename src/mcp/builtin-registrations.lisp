@@ -25,6 +25,15 @@
 (define-builtin-tool "fetchUrl" (bot arguments)
   (execute-fetch-url-tool bot arguments tool-name))
 
+(define-builtin-tool "getCurrentTime" (bot arguments)
+  (execute-get-current-time-tool arguments tool-name))
+
+(define-builtin-tool "convertTime" (bot arguments)
+  (execute-convert-time-tool arguments tool-name))
+
+(define-builtin-tool "getTimeAgo" (bot arguments)
+  (execute-get-time-ago-tool arguments tool-name))
+
 (define-builtin-tool "narcPeek" (bot arguments)
   (execute-narc-peek-tool bot arguments tool-name))
 
