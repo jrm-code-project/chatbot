@@ -11,6 +11,31 @@
   (write-string "false" stream)
   nil)
 
+(defvar *cl-json-write-json-chars* #'cl-json::write-json-chars
+  "CL-JSON's own WRITE-JSON-CHARS, as it was before this file replaced it.")
+
+(defun split-surrogates (string)
+  "Returns STRING with each character beyond U+FFFF, such as an emoji, as the pair of surrogates that stands for
+it in the escapes of JSON. This undoes JOIN-SURROGATES."
+  (if (find-if (lambda (char) (> (char-code char) #xFFFF)) string)
+      (with-output-to-string (stream)
+        (map nil
+             (lambda (char)
+               (let ((offset (- (char-code char) #x10000)))
+                 (cond ((minusp offset)
+                        (write-char char stream))
+                       (t
+                        (write-char (code-char (+ #xD800 (ash offset -10))) stream)
+                        (write-char (code-char (+ #xDC00 (logand offset #x3FF))) stream)))))
+             string))
+      string))
+
+;;; CL-JSON writes the emoji U+1F600 as \u1F600, which every reader takes for U+1F60 and the digit 0. All the
+;;; strings and keys that it encodes go through this function.
+(setf (fdefinition 'cl-json::write-json-chars)
+      (lambda (string stream)
+        (funcall *cl-json-write-json-chars* (split-surrogates string) stream)))
+
 (define-condition malformed-json-error (error)
   ((context :initarg :context :reader malformed-json-error-context)
    (payload :initarg :payload :reader malformed-json-error-payload)

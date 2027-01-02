@@ -661,3 +661,16 @@ sequential-thinking MCP server's has."
                         (cdr (assoc "content" (first messages) :test #'string=))))
     (fiveam:is (string= (format nil "[Diary: 12.txt]~%Diary entry 12.")
                         (cdr (assoc "content" (car (last messages)) :test #'string=))))))
+
+(fiveam:test test-json-encodes-characters-beyond-the-basic-plane
+  "CL-JSON by itself writes an emoji as \\u1F600, which reads as another character and a 0."
+  (let ((emoji (string (code-char #x1F600))))
+    (fiveam:is (string= "\"a\\uD83D\\uDE00b\\u00E9\\\"\""
+                        (cl-json:encode-json-to-string (format nil "a~Ab~A\"" emoji (code-char 233)))))
+    (fiveam:is (string= "{\"\\uD83D\\uDE00\":[\"\\uD83D\\uDE00\"]}"
+                        (cl-json:encode-json-to-string `((,emoji . ,(vector emoji))))))
+    (fiveam:is (string= emoji (join-surrogates (split-surrogates emoji))))
+    (fiveam:is (string= emoji (join-surrogates (cl-json:decode-json-from-string (cl-json:encode-json-to-string emoji)))))
+    ;; the last character there is, and the first that needs two
+    (fiveam:is (string= "\"\\uDBFF\\uDFFF\\uD800\\uDC00\""
+                        (cl-json:encode-json-to-string (coerce (list (code-char #x10FFFF) (code-char #x10000)) 'string))))))
