@@ -418,7 +418,12 @@ default. Only the :GOOGLE backend sends it.")))
     :initarg :inbox-s3-path
     :accessor tool-config-inbox-s3-path
     :initform nil
-    :documentation "Optional S3 URI prefix (e.g. \"s3://bucket/prefix/\") polled for inbound email notifications before each chat turn. NIL disables inbox polling for this chatbot.")))
+    :documentation "Optional S3 URI prefix (e.g. \"s3://bucket/prefix/\") polled for inbound email notifications before each chat turn. NIL disables inbox polling for this chatbot.")
+   (knowledge-graph-path
+    :initarg :knowledge-graph-path
+    :accessor tool-config-knowledge-graph-path
+    :initform nil
+    :documentation "The memory.json that the knowledge graph tools work on, or NIL for the one that chatbots share.")))
 
 (defclass chatbot-mcp-state ()
   ((mcp-servers
@@ -999,6 +1004,9 @@ timestamp) order."
 (defmethod chatbot-inbox-s3-path ((bot chatbot)) (tool-config-inbox-s3-path (chatbot-tool-config bot)))
 (defmethod (setf chatbot-inbox-s3-path) (val (bot chatbot)) (setf (tool-config-inbox-s3-path (chatbot-tool-config bot)) val))
 
+(defmethod chatbot-knowledge-graph-path ((bot chatbot)) (tool-config-knowledge-graph-path (chatbot-tool-config bot)))
+(defmethod (setf chatbot-knowledge-graph-path) (val (bot chatbot)) (setf (tool-config-knowledge-graph-path (chatbot-tool-config bot)) val))
+
 (defmethod chatbot-mcp-servers ((bot chatbot)) (mcp-state-mcp-servers (chatbot-mcp-state bot)))
 (defmethod (setf chatbot-mcp-servers) (val (bot chatbot)) (setf (mcp-state-mcp-servers (chatbot-mcp-state bot)) val))
 
@@ -1226,6 +1234,7 @@ timestamp) order."
                   :filesystem-read-only-p (tool-config-filesystem-read-only-p old-tool)
                   :scoped-directory (tool-config-scoped-directory old-tool)
                   :inbox-s3-path (tool-config-inbox-s3-path old-tool)
+                  :knowledge-graph-path (tool-config-knowledge-graph-path old-tool)
                   :mcp-servers (mcp-state-mcp-servers old-mcp)
                   :mcp-startup-status (mcp-state-mcp-startup-status old-mcp)
                   :subordinates (minion-state-subordinates old-minion)

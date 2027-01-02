@@ -270,6 +270,6 @@ Use NEW-CHAT instead when no persona should be loaded."
                                :planner-p (if planner-supplied-p planner-p nil))
                      persona-dir)
                     persona-dir)))
-             (setf conversation (attach-persona-memory-mcp-server conversation persona-dir))
+             (setf conversation (attach-persona-knowledge-graph conversation persona-dir))
              (start-persona-memory-compression-thread conversation persona-dir)
              conversation))))))

@@ -37,6 +37,24 @@
 (define-builtin-tool "sequentialThinking" (bot arguments)
   (execute-sequential-thinking-tool bot arguments tool-name))
 
+(macrolet ((define-knowledge-graph-tools (&rest tools)
+             "Registers TOOLS, lists of a tool's name and the function that takes a memory file and the arguments."
+             `(progn
+                ,@(mapcar (lambda (tool)
+                            (destructuring-bind (name function) tool
+                              `(define-builtin-tool ,name (bot arguments)
+                                 (,function (knowledge-graph-path bot) (join-surrogates arguments) tool-name))))
+                          tools))))
+  (define-knowledge-graph-tools
+    ("create_entities" execute-create-entities-tool)
+    ("create_relations" execute-create-relations-tool)
+    ("add_observations" execute-add-observations-tool)
+    ("delete_entities" execute-delete-entities-tool)
+    ("delete_observations" execute-delete-observations-tool)
+    ("delete_relations" execute-delete-relations-tool)
+    ("search_nodes" execute-search-nodes-tool)
+    ("open_nodes" execute-open-nodes-tool)))
+
 (define-builtin-tool "narcPeek" (bot arguments)
   (execute-narc-peek-tool bot arguments tool-name))
 

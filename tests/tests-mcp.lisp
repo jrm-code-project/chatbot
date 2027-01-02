@@ -433,30 +433,6 @@ program; it is offered to the model even though the PotPlayer script is not ther
        (fiveam:is (string= "initialize failed"
                            (mcp-startup-entry-error-message entry)))))))
 
-(fiveam:test test-initialize-configured-mcp-server-falls-back-to-built-in-memory-definition
-  (let ((captured-name nil)
-       (captured-command nil)
-        (captured-args nil)
-        (captured-environment nil))
-    (let ((*read-mcp-config-function* (lambda () nil))
-          (*start-mcp-server-function*
-            (lambda (name command args &optional environment)
-              (setf captured-name name)
-              (setf captured-command command)
-              (setf captured-args args)
-              (setf captured-environment environment)
-              (make-instance 'mcp-server :name name)))
-          (*mcp-initialize-function* (lambda (server) server)))
-      (let ((server (initialize-configured-mcp-server
-                     "memory"
-                     :environment '(("MEMORY_FILE_PATH" . "persona-memory.json")))))
-        (fiveam:is (string= "memory" (mcp-server-name server)))
-        (fiveam:is (string= "memory" captured-name))
-        (fiveam:is (search "npx" (string-downcase captured-command)))
-        (fiveam:is (equal '("-y" "@modelcontextprotocol/server-memory") captured-args))
-        (fiveam:is (equal '(("MEMORY_FILE_PATH" . "persona-memory.json"))
-                          captured-environment))))))
-
 (fiveam:test test-merge-mcp-server-environments-inherits-and-overrides
   (let ((merged (merge-mcp-server-environments
                  '("PATH=C:\\Windows\\System32" "MEMORY_FILE_PATH=default.json")
@@ -697,7 +673,7 @@ program; it is offered to the model even though the PotPlayer script is not ther
        (*execute-mcp-tool-function*
         (lambda (server tool-name arguments)
           (declare (ignore server))
-          (fiveam:is (string= "add_observations" tool-name))
+          (fiveam:is (string= "record_observations" tool-name))
           (let* ((observations (mcp-val "observations" arguments))
                  (first-observation (first observations)))
             (fiveam:is (string= "Boss" (mcp-val "entityName" first-observation)))
@@ -707,7 +683,7 @@ program; it is offered to the model even though the PotPlayer script is not ther
       (fiveam:is (string= "normalized"
                         (execute-chatbot-tool-by-name
                          bot
-                         "add_observations"
+                         "record_observations"
                          '((:observations . (((:entityname . "Boss")
                                               (:contents . ("watching"))))))))))))
 
@@ -2480,7 +2456,8 @@ program; it is offered to the model even though the PotPlayer script is not ther
                                  (cdr (assoc "content" msg :test #'string=))))
               (fiveam:is (search "Develop schema for leaders."
                                  (cdr (assoc "content" msg :test #'string=)))))
-            (fiveam:is (= 11 (length tool-names)))
+            (fiveam:is (= 19 (length tool-names)))
+            (fiveam:is (member "search_nodes" tool-names :test #'string=))
             (fiveam:is (member "sequentialThinking" tool-names :test #'string=))
             (fiveam:is (member "getCurrentTime" tool-names :test #'string=))
             (fiveam:is (member "readFileLines" tool-names :test #'string=))

@@ -44,9 +44,15 @@ excluding any tool named in *DISABLED-MCP-TOOL-NAMES*."
       (default-get-all-mcp-tools bot)))
 
 (defun get-all-chatbot-tools (bot)
-  "Returns all built-in and MCP tools available to BOT."
-  (append (default-get-all-builtin-tools bot)
-          (get-all-mcp-tools bot)))
+  "Returns all built-in and MCP tools available to BOT. An MCP tool that has the name of a built-in one is left
+out: FIND-CHATBOT-TOOL never chooses it, and Gemini refuses a request that declares a function twice."
+  (flet ((tool-name (pair)
+           (mcp-val :name (cdr pair))))
+    (let ((builtin-tools (default-get-all-builtin-tools bot)))
+      (append builtin-tools
+              (remove-if (lambda (pair)
+                           (member (tool-name pair) builtin-tools :key #'tool-name :test #'equal))
+                         (get-all-mcp-tools bot))))))
 
 (defun find-chatbot-tool (bot tool-name)
   "Finds a built-in or MCP tool by TOOL-NAME."

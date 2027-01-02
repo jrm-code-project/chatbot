@@ -613,22 +613,6 @@ Paragraph two." s))
     (unwind-protect
          (let ((*user-homedir-pathname-function* (lambda () mock-home))
                (*gemini-api-key-function* (lambda () "mocked-api-key"))
-               (*read-mcp-config-function*
-                 (lambda ()
-                   '((:name "memory"
-                      :command "npx"
-                      :args ("-y" "@modelcontextprotocol/server-memory")
-                      :env (("MEMORY_FILE_PATH" . "default-memory.json"))))))
-               (*start-mcp-server-function*
-                 (lambda (name command args &optional environment)
-                   (declare (ignore command args environment))
-                   (make-instance 'mcp-server :name name)))
-               (*mcp-initialize-function* (lambda (server) server))
-               (*mcp-send-request-function*
-                 (lambda (server method params &key timeout)
-                   (declare (ignore server params timeout))
-                   (when (string= "tools/list" method)
-                     '((:tools . (((:name . "read_graph"))))))))
                (*persona-memory-compression-thread-function*
                  (lambda (thunk thread-name)
                    (declare (ignore thread-name))
@@ -856,23 +840,7 @@ data: {\"event_type\":\"interaction.completed\",\"interaction\":{\"id\":\"sessio
                                   :direction :output
                                   :if-exists :supersede)
                  (write-line "{\"entities\":[]}" s))
-                (let ((*read-mcp-config-function*
-                        (lambda ()
-                          '((:name "memory"
-                             :command "npx"
-                             :args ("-y" "@modelcontextprotocol/server-memory")
-                             :env (("MEMORY_FILE_PATH" . "default-memory.json"))))))
-                      (*start-mcp-server-function*
-                        (lambda (name command args &optional environment)
-                          (declare (ignore command args environment))
-                          (make-instance 'mcp-server :name name)))
-                      (*mcp-initialize-function* (lambda (server) server))
-                      (*mcp-send-request-function*
-                        (lambda (server method params &key timeout)
-                          (declare (ignore server params timeout))
-                          (when (string= "tools/list" method)
-                            '((:tools . (((:name . "read_graph"))))))))
-                      (*persona-memory-compression-thread-function*
+                (let ((*persona-memory-compression-thread-function*
                         (lambda (thunk thread-name)
                           (declare (ignore thread-name))
                           (funcall thunk)
@@ -899,120 +867,6 @@ data: {\"event_type\":\"interaction.completed\",\"interaction\":{\"id\":\"sessio
                  (write-line "this-is-not-a-list" s))
                (fiveam:signals error
                  (new-chat-persona "persona-syntax-error")))))
-      (uiop:delete-directory-tree mock-home :validate t))))
-
-(fiveam:test test-persona-memory-json-starts-persona-memory-server
-  (let* ((temp-dir (uiop:default-temporary-directory))
-        (mock-home (merge-pathnames "mock-home-persona-memory-server/" temp-dir))
-        (personas-dir (merge-pathnames ".Personas/" mock-home))
-        (test-persona-dir (merge-pathnames "persona-memory-server/" personas-dir))
-        (captured-environment nil)
-        (tools-listed-p nil))
-    (ensure-directories-exist test-persona-dir)
-    (with-open-file (s (merge-pathnames "config.lisp" test-persona-dir)
-                      :direction :output
-                      :if-exists :supersede)
-      (write-line "(:model \"models/gemini-mock-model\" :googleapi :google-api)" s))
-    (with-open-file (s (merge-pathnames "memory.json" test-persona-dir)
-                      :direction :output
-                      :if-exists :supersede)
-      (write-line "{\"entities\":[{\"name\":\"Joe\",\"entityType\":\"person\",\"observations\":[\"likes Lisp\"]}],\"relations\":[]}" s))
-    (unwind-protect
-        (let ((*user-homedir-pathname-function* (lambda () mock-home))
-              (*start-mcp-server-function*
-                (lambda (name command args &optional environment)
-                  (fiveam:is (string= "memory" name))
-                  (fiveam:is (search "npx" (string-downcase command)))
-                  (fiveam:is (equal '("-y" "@modelcontextprotocol/server-memory") args))
-                  (setf captured-environment environment)
-                  (make-instance 'mcp-server :name name)))
-              (*mcp-initialize-function* (lambda (server) server))
-              (*mcp-send-request-function*
-                (lambda (server method params &key timeout)
-                  (declare (ignore server params timeout))
-                  (when (string= "tools/list" method)
-                    (setf tools-listed-p t)
-                    '((:tools . (((:name . "read_graph"))
-                                 ((:name . "search_nodes"))
-                                 ((:name . "add_observations"))))))))
-              (*persona-memory-compression-thread-function*
-                (lambda (thunk thread-name)
-                  (declare (ignore thread-name))
-                  (funcall thunk)
-                  :ran-inline)))
-          (let* ((memory-path (merge-pathnames "memory.json" test-persona-dir))
-                 (conv (new-chat-persona
-                        "persona-memory-server"
-                        :runtime-context (make-runtime-context)))
-                 (bot (conversation-chatbot conv))
-                (memory-preload (decode-test-json (conversation-persona-memory conv)))
-                (preload-entities (test-json-elements
-                                   (test-json-value-any memory-preload '("entities" :entities))))
-                (preload-relations (test-json-elements
-                                    (test-json-value-any memory-preload '("relations" :relations))))
-                (memory-file-records (decode-test-json-lines
-                                      (uiop:read-file-string memory-path)))
-                (entity-record (first memory-file-records)))
-           (fiveam:is (= 1 (length preload-entities)))
-           (fiveam:is (null preload-relations))
-           (assert-json-field= (first preload-entities) "name" "Joe")
-           (assert-json-field= (first preload-entities) "entityType" "person")
-           (fiveam:is (equal '("likes Lisp")
-                             (test-json-elements
-                              (test-json-value-any (first preload-entities)
-                                                   '("observations" :observations)))))
-           (fiveam:is (= 1 (length (chatbot-mcp-servers bot))))
-           (fiveam:is (string= "memory"
-                               (mcp-server-name (car (chatbot-mcp-servers bot)))))
-           (fiveam:is (not (null tools-listed-p)))
-           (fiveam:is (mcp-server-tool-list-cache-valid-p
-                       (car (chatbot-mcp-servers bot))))
-           (fiveam:is (string= (namestring memory-path)
-                               (cdr (assoc "MEMORY_FILE_PATH"
-                                           captured-environment
-                                           :test #'string=))))
-           (fiveam:is (= 1 (length memory-file-records)))
-           (assert-json-field= entity-record "type" "entity")
-           (assert-json-field= entity-record "name" "Joe")
-           (assert-json-field= entity-record "entityType" "person")
-           (fiveam:is (equal '("likes Lisp")
-                             (test-json-elements
-                              (test-json-value-any entity-record
-                                                   '("observations" :observations)))))))
-      (uiop:delete-directory-tree mock-home :validate t))))
-
-(fiveam:test test-persona-memory-json-errors-when-memory-server-has-no-graph-tools
-  (let* ((temp-dir (uiop:default-temporary-directory))
-        (mock-home (merge-pathnames "mock-home-persona-memory-no-tools/" temp-dir))
-        (personas-dir (merge-pathnames ".Personas/" mock-home))
-        (test-persona-dir (merge-pathnames "persona-memory-no-tools/" personas-dir)))
-    (ensure-directories-exist test-persona-dir)
-    (with-open-file (s (merge-pathnames "config.lisp" test-persona-dir)
-                      :direction :output
-                      :if-exists :supersede)
-      (write-line "(:model \"models/gemini-mock-model\" :googleapi :google-api)" s))
-    (with-open-file (s (merge-pathnames "memory.json" test-persona-dir)
-                      :direction :output
-                      :if-exists :supersede)
-      (write-line "{\"entities\":[],\"relations\":[]}" s))
-    (unwind-protect
-        (let ((*user-homedir-pathname-function* (lambda () mock-home))
-              (*start-mcp-server-function*
-                (lambda (name command args &optional environment)
-                  (declare (ignore name command args environment))
-                  (make-instance 'mcp-server :name "memory")))
-              (*mcp-initialize-function* (lambda (server) server))
-              (*mcp-send-request-function*
-                (lambda (server method params &key timeout)
-                  (declare (ignore server params timeout))
-                  (when (string= "tools/list" method)
-                    '((:tools . (((:name . "unrelated_tool"))))))))
-              (*persona-memory-compression-thread-function*
-                (lambda (thunk thread-name)
-                  (declare (ignore thunk thread-name))
-                  :not-started)))
-          (fiveam:signals error
-            (new-chat-persona "persona-memory-no-tools")))
       (uiop:delete-directory-tree mock-home :validate t))))
 
 (fiveam:test test-save-compressed-persona-memory-from-graph-json
@@ -1090,22 +944,6 @@ data: {\"event_type\":\"interaction.completed\",\"interaction\":{\"id\":\"sessio
       (write-line "{\"entities\":[{\"name\":\"Joe\",\"entityType\":\"person\",\"observations\":[\"likes Lisp\"]}],\"relations\":[{\"from\":\"Joe\",\"to\":\"SBCL\",\"relationType\":\"uses\"}]}" s))
     (unwind-protect
         (let ((*user-homedir-pathname-function* (lambda () mock-home))
-              (*read-mcp-config-function*
-                (lambda ()
-                  '((:name "memory"
-                     :command "npx"
-                     :args ("-y" "@modelcontextprotocol/server-memory")
-                     :env (("MEMORY_FILE_PATH" . "default-memory.json"))))))
-              (*start-mcp-server-function*
-                (lambda (name command args &optional environment)
-                  (declare (ignore command args environment))
-                  (make-instance 'mcp-server :name name)))
-              (*mcp-initialize-function* (lambda (server) server))
-              (*mcp-send-request-function*
-                (lambda (server method params &key timeout)
-                  (declare (ignore server params timeout))
-                  (when (string= "tools/list" method)
-                    '((:tools . (((:name . "read_graph"))))))))
               (*persona-memory-compression-thread-function*
                 (lambda (thunk thread-name)
                   (setf captured-thread-name thread-name)
@@ -1142,64 +980,6 @@ data: {\"event_type\":\"interaction.completed\",\"interaction\":{\"id\":\"sessio
                   :unexpected)))
           (new-chat-persona "persona-no-memory-compression-thread")
           (fiveam:is-false compression-started-p))
-      (uiop:delete-directory-tree mock-home :validate t))))
-
-(fiveam:test test-persona-memory-server-replaces-shared-memory-server
-  (let* ((temp-dir (uiop:default-temporary-directory))
-       (mock-home (merge-pathnames "mock-home-persona-memory-shared/" temp-dir))
-        (personas-dir (merge-pathnames ".Personas/" mock-home))
-        (test-persona-dir (merge-pathnames "persona-memory-shared/" personas-dir))
-        (context (make-runtime-context))
-        (shared-time (make-instance 'mcp-server :name "mcp-server-time"))
-        (shared-memory (make-instance 'mcp-server :name "memory"))
-        (startup-bot (make-instance 'chatbot
-                                    :mcp-servers (list shared-time shared-memory)
-                                    :mcp-startup-status
-                                    (make-instance 'mcp-startup-status
-                                                   :configured-count 2
-                                                   :successful-count 2)
-                                    :runtime-context context))
-        (persona-memory-server (make-instance 'mcp-server :name "memory")))
-    (ensure-directories-exist test-persona-dir)
-    (with-open-file (s (merge-pathnames "config.lisp" test-persona-dir)
-                      :direction :output
-                      :if-exists :supersede)
-      (write-line "(:model \"models/gemini-mock-model\" :googleapi :google-api)" s))
-    (with-open-file (s (merge-pathnames "memory.json" test-persona-dir)
-                      :direction :output
-                      :if-exists :supersede)
-      (write-line "{\"entities\":[],\"relations\":[]}" s))
-    (unwind-protect
-        (let ((*user-homedir-pathname-function* (lambda () mock-home))
-              (*read-mcp-config-function*
-                (lambda ()
-                  '((:name "memory"
-                     :command "npx"
-                     :args ("-y" "@modelcontextprotocol/server-memory")
-                     :env (("MEMORY_FILE_PATH" . "default-memory.json"))))))
-              (*start-mcp-server-function*
-                (lambda (name command args &optional environment)
-                  (declare (ignore name command args environment))
-                  persona-memory-server))
-              (*mcp-initialize-function* (lambda (server) server))
-              (*mcp-send-request-function*
-                (lambda (server method params &key timeout)
-                  (declare (ignore server params timeout))
-                  (when (string= "tools/list" method)
-                    '((:tools . (((:name . "read_graph"))))))))
-              (*persona-memory-compression-thread-function*
-                (lambda (thunk thread-name)
-                  (declare (ignore thread-name))
-                  (funcall thunk)
-                  :ran-inline)))
-          (setf (runtime-context-startup-chatbot context) startup-bot)
-          (let* ((conv (new-chat-persona "persona-memory-shared" :runtime-context context))
-                 (servers (chatbot-mcp-servers (conversation-chatbot conv))))
-            (fiveam:is (= 2 (length servers)))
-            (fiveam:is (eq shared-time (first servers)))
-            (fiveam:is (eq persona-memory-server (second servers)))
-            (fiveam:is-false (member shared-memory servers :test #'eq))))
-      (setf (runtime-context-startup-chatbot context) nil)
       (uiop:delete-directory-tree mock-home :validate t))))
 
 (fiveam:test test-persona-subordinates-spawning

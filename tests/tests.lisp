@@ -119,14 +119,15 @@ existing RUN-ALL-TESTS contract while using FiveAM's public result API."
          (null skipped-tests))))
 
 (defun call-with-temporary-minions-directory (thunk)
-  "Calls THUNK with minion checkpoints directed to a new temporary directory, which is
-deleted afterwards, so that tests never touch the user's real checkpoints. The name is
+  "Calls THUNK with minion checkpoints, and the knowledge graph that chatbots share, directed to a new temporary
+directory, which is deleted afterwards, so that tests never touch the user's real ones. The name is
 unique, so that test runs in separate processes do not collide."
   (let* ((directory (uiop:ensure-directory-pathname
                      (merge-pathnames (format nil "chatbot-test-minions-~36R"
                                               (random (expt 36 12) (make-random-state t)))
                                       (uiop:default-temporary-directory))))
-         (*minions-data-directory* directory))
+         (*minions-data-directory* directory)
+         (*default-knowledge-graph-path* (merge-pathnames "memory.json" directory)))
     (ensure-directories-exist directory)
     (unwind-protect (funcall thunk)
       ;; A leftover temporary directory is not worth failing the test run for.

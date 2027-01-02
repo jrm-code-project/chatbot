@@ -460,85 +460,24 @@ Returns a plist: (:directory <directory-path-or-nil> :fallback-p <boolean>)."
        (or (mcp-assoc :entities json-data)
            (mcp-assoc :relations json-data))))
 
-(defun persona-memory-graph-json->jsonl (graph)
-  "Converts a knowledge-graph GRAPH object to server-memory JSONL storage."
-  (let ((lines
-          (append
-           (mapcar (lambda (entity)
-                     (cl-json:encode-json-to-string
-                      `(("type" . "entity")
-                        ("name" . ,(mcp-val :name entity))
-                        ("entityType" . ,(or (mcp-val :entity-type entity)
-                                             (mcp-val "entityType" entity)))
-                        ("observations" . ,(coerce (json-array-elements (mcp-val :observations entity)) 'vector)))))
-                   (json-array-elements (mcp-val :entities graph)))
-           (mapcar (lambda (relation)
-                     (cl-json:encode-json-to-string
-                      `(("type" . "relation")
-                        ("from" . ,(mcp-val :from relation))
-                        ("to" . ,(mcp-val :to relation))
-                        ("relationType" . ,(or (mcp-val :relation-type relation)
-                                               (mcp-val "relationType" relation))))))
-                   (json-array-elements (mcp-val :relations graph))))))
-    (format nil "~{~A~^~%~}" lines)))
-
-(defun ensure-persona-memory-server-storage-format (memory-json-path)
-  "Migrates MEMORY-JSON-PATH in place when it is still in graph-object JSON format."
-  (let* ((raw-text (uiop:read-file-string memory-json-path))
-         (json-data (safe-parse-json raw-text)))
-    (when (persona-memory-graph-json-p json-data)
-      (log-message :info "Migrating persona memory for memory MCP server"
-                   :context `(("path" . ,(namestring memory-json-path))))
-      (with-open-file (stream memory-json-path
-                              :direction :output
-                              :if-exists :supersede
-                              :if-does-not-exist :create)
-        (write-string (persona-memory-graph-json->jsonl json-data) stream)))))
-
-(defun persona-memory-server-tool-name (tool)
-  "Returns TOOL's declared name when present."
-  (or (mcp-val :name tool)
-      (mcp-val "name" tool)))
-
-(defun ensure-persona-memory-server-tools (server)
-  "Ensures SERVER advertises knowledge-graph tools."
-  (let* ((tools-response (mcp-list-tools server))
-        (tools (mcp-val :tools tools-response)))
-    (unless (and tools
-                (find "read_graph"
-                      tools
-                      :test #'string=
-                      :key #'persona-memory-server-tool-name))
-      (error "Persona memory MCP server ~A did not expose knowledge graph tools."
-            (mcp-server-name server)))
-    server))
-
-(defun attach-persona-memory-mcp-server (conversation persona-dir)
-  "Attaches a persona-scoped memory MCP server when PERSONA-DIR contains memory.json.
-DJOS cannot run one (it is a Node program); there, memory comes from the vector store alone."
-  (let ((memory-json-path #-djos (persona-memory-json-path persona-dir)
-                          #+djos (progn persona-dir nil)))
-    (when memory-json-path
-      (let* ((bot (conversation-chatbot conversation))
-             (runtime-context (chatbot-runtime-context bot)))
-        (call-with-runtime-context
-         runtime-context
-         (lambda ()
-           (ensure-persona-memory-server-storage-format memory-json-path)
-           (log-message :info "Attaching persona memory MCP server"
-                        :context `(("path" . ,(namestring memory-json-path))))
-           (let* ((persona-memory-server
-                   (ensure-persona-memory-server-tools
-                    (initialize-configured-mcp-server
-                     "memory"
-                     :environment `(("MEMORY_FILE_PATH" . ,(namestring memory-json-path))))))
-                  (shared-servers
-                    (remove-if (lambda (server)
-                                 (and (typep server 'mcp-server)
-                                      (string= "memory" (mcp-server-name server))))
-                               (chatbot-mcp-servers bot))))
-             (setf (chatbot-mcp-servers bot)
-                   (append shared-servers (list persona-memory-server))))))))
+(defun attach-persona-knowledge-graph (conversation persona-dir)
+  "Makes the memory.json in PERSONA-DIR, if there is one, the knowledge graph of CONVERSATION's chatbot, which
+otherwise uses the one that chatbots share."
+  (let ((path (persona-memory-json-path persona-dir))
+        (bot (conversation-chatbot conversation)))
+    (when path
+      (call-with-runtime-context
+       (chatbot-runtime-context bot)
+       (lambda ()
+         (let ((context `(("path" . ,(namestring path)))))
+           (when (convert-graph-file! path)
+             (log-message :info "Converted persona memory to one record per line" :context context))
+           (let ((unreadable (length (unreadable-graph-records (load-graph path)))))
+             (when (plusp unreadable)
+               (log-message :warn "Persona memory has lines that are neither entities nor relations; the knowledge graph tools ignore them"
+                            :context `(,@context ("lines" . ,(princ-to-string unreadable))))))
+           (log-message :info "Attaching persona knowledge graph" :context context))))
+      (setf (chatbot-knowledge-graph-path bot) path))
     conversation))
 
 (defun preload-persona-conversation-memory (conversation persona-dir)

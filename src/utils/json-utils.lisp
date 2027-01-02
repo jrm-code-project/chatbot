@@ -202,6 +202,84 @@ even if the plist is malformed."
       (cl-json:decode-json-from-string line)
     (error () nil)))
 
+(defun decode-json-verbatim (text)
+  "Returns the JSON value that TEXT is, in a form that WRITE-JSON can write again: an object is an alist whose
+keys are strings with the spelling of TEXT, and an array is a vector, so that NIL is always an empty object.
+Signals an error if TEXT is malformed or has anything after the value."
+  (let ((cl-json:*json-identifier-name-to-lisp* #'identity)
+        (cl-json:*identifier-name-to-key* #'identity)
+        (cl-json:*json-array-type* 'vector))
+    (with-input-from-string (stream text)
+      (let ((value (cl-json:decode-json stream)))
+        (when (peek-char t stream nil)
+          (error 'malformed-json-error :context "verbatim" :payload text :reason "There is text after the value."))
+        value))))
+
+(defun write-json-string (string stream)
+  "Writes STRING to STREAM as JSON, with its characters as themselves except for those that must be escaped.
+CL-JSON escapes every character beyond ASCII, which makes a file that people also read and edit illegible."
+  (write-char #\" stream)
+  (map nil
+       (lambda (char)
+         (let ((code (char-code char))
+               (escape (cdr (assoc char '((#\" . "\\\"") (#\\ . "\\\\") (#\Newline . "\\n") (#\Return . "\\r")
+                                          (#\Tab . "\\t") (#\Backspace . "\\b") (#\Page . "\\f"))))))
+           (cond (escape (write-string escape stream))
+                 ((or (< code 32) (<= #xD800 code #xDFFF)) (format stream "\\u~(~4,'0x~)" code))
+                 (t (write-char char stream)))))
+       string)
+  (write-char #\" stream))
+
+(defgeneric write-json (value stream)
+  (:documentation "Writes VALUE, which is in the form that DECODE-JSON-VERBATIM returns, to STREAM as JSON.")
+  (:method (value stream)
+    (cl-json:encode-json value stream))
+  (:method ((value string) stream)
+    (write-json-string value stream))
+  (:method ((value vector) stream)
+    (write-char #\[ stream)
+    (let next ((index 0))
+      (when (< index (length value))
+        (when (plusp index) (write-char #\, stream))
+        (write-json (aref value index) stream)
+        (next (1+ index))))
+    (write-char #\] stream))
+  (:method ((value list) stream)
+    (write-char #\{ stream)
+    (let next ((fields value))
+      (unless (endp fields)
+        (destructuring-bind ((key . field) . more) fields
+          (write-json-string key stream)
+          (write-char #\: stream)
+          (write-json field stream)
+          (when more (write-char #\, stream))
+          (next more))))
+    (write-char #\} stream)))
+
+(defun json-text (value)
+  "Returns the JSON text of VALUE, which is in the form that DECODE-JSON-VERBATIM returns."
+  (with-output-to-string (stream)
+    (write-json value stream)))
+
+(defun join-surrogates (value)
+  "Returns VALUE, decoded JSON, with each pair of surrogates in its strings as the one character it stands for.
+CL-JSON leaves two characters where a model wrote an emoji as \\ud83d\\ude00."
+  (cond ((stringp value)
+         (if (find-if (lambda (char) (<= #xD800 (char-code char) #xDBFF)) value)
+             (cl-ppcre:regex-replace-all
+              (format nil "([~A-~A])([~A-~A])" (code-char #xD800) (code-char #xDBFF) (code-char #xDC00) (code-char #xDFFF))
+              value
+              (lambda (match high low)
+                (declare (ignore match))
+                (string (code-char (+ #x10000
+                                      (ash (- (char-code (char high 0)) #xD800) 10)
+                                      (- (char-code (char low 0)) #xDC00)))))
+              :simple-calls t)
+             value))
+        ((vectorp value) (map 'vector #'join-surrogates value))
+        ((consp value) (cons (join-surrogates (car value)) (join-surrogates (cdr value))))
+        (t value)))
+
 (defun parse-json-or-error (line &key (context "JSON"))
   "Parses LINE as JSON or signals MALFORMED-JSON-ERROR with CONTEXT."
   (handler-case
