@@ -34,6 +34,9 @@
 (define-builtin-tool "getTimeAgo" (bot arguments)
   (execute-get-time-ago-tool arguments tool-name))
 
+(define-builtin-tool "sequentialThinking" (bot arguments)
+  (execute-sequential-thinking-tool bot arguments tool-name))
+
 (define-builtin-tool "narcPeek" (bot arguments)
   (execute-narc-peek-tool bot arguments tool-name))
 

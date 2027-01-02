@@ -103,6 +103,18 @@
               :tool-name tool-name
               :reason (format nil "~A must be a boolean." argument-name))))))
 
+(defun builtin-tool-count-argument (arguments argument-name tool-name &key (minimum 1) required?)
+  "Returns the integer ARGUMENT-NAME in ARGUMENTS, which must be at least MINIMUM, or NIL if it is absent and
+not REQUIRED?."
+  (let ((value (cdr (schema-property-entry arguments argument-name))))
+    (when (or value required?)
+      (let ((count (normalize-builtin-tool-integer-argument value argument-name tool-name)))
+        (unless (>= count minimum)
+          (error 'mcp-tool-execution-error
+                 :tool-name tool-name
+                 :reason (format nil "~A must be at least ~D." argument-name minimum)))
+        count))))
+
 (defun normalize-builtin-tool-string-sequence-argument (foundp value argument-name tool-name)
   "Normalizes VALUE to a list of strings or signals an execution error."
   (unless foundp

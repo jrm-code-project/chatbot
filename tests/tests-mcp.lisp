@@ -2480,7 +2480,8 @@ program; it is offered to the model even though the PotPlayer script is not ther
                                  (cdr (assoc "content" msg :test #'string=))))
               (fiveam:is (search "Develop schema for leaders."
                                  (cdr (assoc "content" msg :test #'string=)))))
-            (fiveam:is (= 10 (length tool-names)))
+            (fiveam:is (= 11 (length tool-names)))
+            (fiveam:is (member "sequentialThinking" tool-names :test #'string=))
             (fiveam:is (member "getCurrentTime" tool-names :test #'string=))
             (fiveam:is (member "readFileLines" tool-names :test #'string=))
             (fiveam:is (member "directory" tool-names :test #'string=))

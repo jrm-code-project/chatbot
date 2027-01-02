@@ -474,6 +474,14 @@ default. Only the :GOOGLE backend sends it.")))
     :initform nil
     :documentation "Mutex protecting task-journal reads, writes, and wait coordination.")))
 
+(defclass chatbot-reasoning-state ()
+  ((thoughts
+    :initarg :thoughts
+    :accessor reasoning-state-thoughts
+    :initform nil
+    :documentation "The THOUGHTs that the model has had with the sequentialThinking tool, the latest first. The list is never modified, only replaced."))
+  (:documentation "What a chatbot keeps of its reasoning. It is not saved, and a clone of the chatbot begins without any."))
+
 ;;; Redefined CHATBOT Class
 (defclass chatbot ()
   ((identity
@@ -497,6 +505,9 @@ default. Only the :GOOGLE backend sends it.")))
    (minion-state
     :initarg :minion-state
     :accessor chatbot-minion-state)
+   (reasoning-state
+    :accessor chatbot-reasoning-state
+    :initform (make-instance 'chatbot-reasoning-state))
    (runtime-context
     :initarg :runtime-context
     :accessor chatbot-runtime-context
@@ -1011,6 +1022,9 @@ timestamp) order."
 
 (defmethod chatbot-planner-p ((bot chatbot)) (minion-state-planner-p (chatbot-minion-state bot)))
 (defmethod (setf chatbot-planner-p) (val (bot chatbot)) (setf (minion-state-planner-p (chatbot-minion-state bot)) val))
+
+(defmethod chatbot-thoughts ((bot chatbot)) (reasoning-state-thoughts (chatbot-reasoning-state bot)))
+(defmethod (setf chatbot-thoughts) (val (bot chatbot)) (setf (reasoning-state-thoughts (chatbot-reasoning-state bot)) val))
 
 (defmethod chatbot-task-journal ((bot chatbot)) (minion-state-task-journal (chatbot-minion-state bot)))
 (defmethod (setf chatbot-task-journal) (val (bot chatbot)) (setf (minion-state-task-journal (chatbot-minion-state bot)) val))
